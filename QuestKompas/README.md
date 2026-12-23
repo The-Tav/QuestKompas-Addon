@@ -7,11 +7,11 @@ QuestKompas looks at your level, race and class, the quests you have turned in a
 - **Turn in**: a quest in your log is done, and the quest giver is near.
 - **Do**: an objective of an active quest (kill, collect, explore), at the place where most of it is.
 - **Pick up**: a new quest you can take, also quests you can take one level from now, once the route has earned the XP.
-- **Learn flight path**: a flight master you have not learned that is close to you or the route, or in the zone you are heading for. The game does not tell addons which flight paths you have, so open the map at a flight master once on each continent: from then on the route knows.
+- **Learn flight path**: a flight master you have not learned that is close to you or the route, or in a zone where the route has work for you. The game does not tell addons which flight paths you have. So the route assumes you have those where you have explored the area or done quests, and corrects itself the first time you talk to a flight master.
 
 Class quests come first, a dungeon is suggested when your quests make it pay, and a friend with the addon can follow the same route as you.
 
-The route follows quest chains three steps down, uses the flight paths you know, boats, zeppelins and the Deeprun Tram, and your Hearthstone once it knows where it is bound. It learns your running speed, and the time and XP per kill, while you play. Red quests (5+ levels above you) are not suggested, and orange ones count less. So do quests against elites near your level, which say *Elites, bring a group*. Quests in your log that QuestieDB does not know are placed where the game's own map shows them.
+The route follows quest chains three steps down, uses the flight paths you know, boats, zeppelins and the Deeprun Tram, and your Hearthstone once it knows where it is bound. It learns your running speed, and the time and XP per kill, while you play. Red quests (5+ levels above you) are left out until you are ready for them, also those in your log, and orange ones count less. So do quests against elites near your level, which say *Elites, bring a group*. Quests in your log that QuestieDB does not know are placed where the game's own map shows them.
 
 ## Requirements
 
@@ -33,7 +33,7 @@ World of Warcraft\_forever_\Interface\AddOns\
 
 It is written like the game's own quest log: `[12] Dark Storms` in the colour the game gives that level, with the game's own icons. `[12+]` is a quest for a group.
 
-- **The next step** is at the top: the quest, what to do (*Pick up from Krang Stonehoof*, *Fizzle's Claw: 0/1*) and how far it is. If there is more to do at the same place, it says so (*Also here: pick up 2*). Point at it for the XP, right-click for a menu.
+- **The next step** is at the top: the quest, what to do (*Pick up from Krang Stonehoof*, *Fizzle's Claw: 0/1*) and how far it is. Objectives of a quest that are done in the same place are one step with a line for each count, and the step is done when the last of them is. If there is more to do at the same place, it says so (*Also here: pick up 2*, or what another quest in your log wants there). Point at it for the XP, right-click for a menu.
 - **Route**: the next stops with number, icon and distance from the stop before, or *fly*, *boat* or *hearth* where that is faster. *Level 11* stands by the turn-in or the farming that takes you there. Below the list: the *next zone* when the current one is nearly done (with the boat or zeppelin to take), and where to set your Hearthstone when it is bound far away.
 - **The bar** shows your level and how long the next one takes at your pace. The second colour is what the route will add. Click it for your leveling stats.
 
@@ -68,7 +68,7 @@ Click a stop in the list or on the map to go there first; click the step at the 
 
 Buttons: **Skip** (10 minutes), **Hide** (hide the quest on this character) and **Map** (open the world map at the target). They are in the step's right-click menu too, which is where the Quest Tracker theme has them.
 
-**The arrow** points to the next step: green when you are on course, yellow when roughly, red when you walk away. With a flight path or boat on the way it leads to the flight master or the dock first.
+**The arrow** points to the next step: green when you are on course, yellow when roughly, red when you walk away. With a flight path or boat on the way it leads to the flight master or the dock first. Where a quest's creatures are spread over a camp or a field, it lets go once you are among them and shows what is still missing. If nothing has come of that for a minute and a half, it leads on to the nearest spot you have not been at.
 
 Addons can't read the terrain, so the arrow can't know about hills and cliffs by itself. Instead it **learns paths**: everywhere you walk is stored (account-wide), and when a known path to the target is at most 60 % longer than the straight line, the arrow follows it. The first time in an area it points straight.
 

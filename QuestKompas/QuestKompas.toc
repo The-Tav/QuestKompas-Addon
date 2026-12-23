@@ -2,9 +2,10 @@
 ## Title: QuestKompas
 ## Notes: Plans your leveling route: the next quests to pick up, do and turn in, with an arrow that shows the way. Uses QuestieDB.
 ## Author: The-Tav
-## Version: 1.8.0
+## Version: 1.8.1
 ## Category: Quests
 ## X-License: GPL-3.0-or-later
+## X-Curse-Project-ID: 1898591
 ## IconTexture: Interface\Icons\INV_Misc_Map02
 ## AddonCompartmentFunc: QuestKompas_OnAddonCompartmentClick
 ## AddonCompartmentFuncOnEnter: QuestKompas_OnAddonCompartmentEnter
@@ -34,6 +35,7 @@ Logic\Xp.lua
 Logic\Eligibility.lua
 Logic\PlayerState.lua
 Logic\Candidates.lua
+Logic\Together.lua
 Logic\Scoring.lua
 Logic\Travel.lua
 Logic\Route.lua
@@ -45,6 +47,7 @@ Logic\Land.lua
 Logic\Slopes.lua
 Logic\Ledges.lua
 Logic\WalkMaps.lua
+Logic\Area.lua
 Logic\Trail.lua
 Logic\Services.lua
 Logic\Hearth.lua

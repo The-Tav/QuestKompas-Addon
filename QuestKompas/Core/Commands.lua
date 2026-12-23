@@ -35,6 +35,7 @@ local function printStatus()
         Util.Print(L.STATUS_LINE_FARMING:format(ns.Farming.SECONDS_PER_KILL, stats.paceSamples or 0,
             ns.Farming.MIN_KILLS))
     end
+    Util.Print(L.STATUS_LINE_FLIGHTS:format(ns.FlightPoints.Count()))
     if ns.Hearth then
         Util.Print(L.STATUS_LINE_HEARTH:format(ns.Hearth.Describe(GetTime())))
     end

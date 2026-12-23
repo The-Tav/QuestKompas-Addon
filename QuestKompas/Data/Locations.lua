@@ -68,8 +68,12 @@ function Locations.AllForNpc(npcId)
     return appendSpawns(ns.Database.NpcSpawns(npcId), {}, ns.Database.NpcName(npcId))
 end
 
+---@param all boolean? every one of them, not a sample; here and below for looking closely at one place
 ---@return table[] points
-function Locations.ForNpc(npcId)
+function Locations.ForNpc(npcId, all)
+    if all then
+        return Locations.AllForNpc(npcId)
+    end
     local points = cache.npc[npcId]
     if not points then
         points = sample(appendSpawns(ns.Database.NpcSpawns(npcId), {}, ns.Database.NpcName(npcId),
@@ -80,7 +84,10 @@ function Locations.ForNpc(npcId)
 end
 
 ---@return table[] points
-function Locations.ForObject(objectId)
+function Locations.ForObject(objectId, all)
+    if all then
+        return appendSpawns(ns.Database.ObjectSpawns(objectId), {}, ns.Database.ObjectName(objectId))
+    end
     local points = cache.object[objectId]
     if not points then
         points = sample(appendSpawns(ns.Database.ObjectSpawns(objectId), {}, ns.Database.ObjectName(objectId),
@@ -97,24 +104,26 @@ local function appendAll(out, points)
 end
 
 ---@return table[] points where the item drops (creatures and objects)
-function Locations.ForItem(itemId)
-    local points = cache.item[itemId]
+function Locations.ForItem(itemId, all)
+    local points = not all and cache.item[itemId]
     if not points then
         points = {}
         local npcIds, objectIds = ns.Database.ItemSources(itemId)
         local budget = Locations.MAX_ITEM_SOURCES
         for _, npcId in ipairs(npcIds or {}) do
             if budget <= 0 then break end
-            appendAll(points, Locations.ForNpc(npcId))
+            appendAll(points, Locations.ForNpc(npcId, all))
             budget = budget - 1
         end
         for _, objectId in ipairs(objectIds or {}) do
             if budget <= 0 then break end
-            appendAll(points, Locations.ForObject(objectId))
+            appendAll(points, Locations.ForObject(objectId, all))
             budget = budget - 1
         end
-        points = sample(points)
-        cache.item[itemId] = points
+        if not all then
+            points = sample(points)
+            cache.item[itemId] = points
+        end
     end
     return points
 end
@@ -138,6 +147,7 @@ end
 
 --- Raw spawn lists inside quest data (triggerEnd, extraObjectives) are not cached per entity.
 ---@return table[] points
-function Locations.ForSpawnList(spawns, label)
-    return sample(appendSpawns(spawns, {}, label))
+function Locations.ForSpawnList(spawns, label, all)
+    local points = appendSpawns(spawns, {}, label)
+    return all and points or sample(points)
 end

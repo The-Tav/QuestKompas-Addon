@@ -16,6 +16,8 @@
 --      zones elsewhere, since greedy steps never see that a long walk can pay.
 --   4. Carry on. The last plan, brought up to date and filled up the same way, is kept unless the
 --      fresh one is clearly worth more (Route.Worth).
+--   5. Join. When everything else is settled, objectives of one quest that ended up in the same area
+--      become one stop (Route.Join, ns.Together).
 --
 -- Time is estimated from distance (running speed) plus a fixed amount of work per stop.
 
@@ -57,6 +59,7 @@ Route.FARM_GAIN = 1.2
 ---@field quest RouteQuest set by the planner
 ---@field index number position within its quest, set by the planner
 ---@field leg number yards from the previous stop, set by the planner
+---@field parts RouteStop[]? the objectives it is made of, when there are several (Route.Join)
 
 ---@class RouteQuest
 ---@field questId number
@@ -491,6 +494,7 @@ end
 ---@param previous RouteStop[] the last plan's stops
 ---@return RouteStop[]? route nil when nothing of it is left
 local function carryOn(quests, previous)
+    previous = ns.Together.Split(previous)
     local position = {}
     for index, stop in ipairs(previous) do
         position[keyOf(stop)] = index
@@ -754,25 +758,36 @@ local function cheapestPosition(start, route, point, last, late)
     return bestPosition, bestDelta
 end
 
---- Quests the route picks up near the start, but only when it comes back there, are picked up before
+--- What the route hands in or picks up near the start, but only when it comes back there, is done before
 --- it leaves. That costs next to nothing, and the plan will have changed before it comes back.
 ---@param plan table from Route.Plan
 ---@param yards number
 ---@param room number how many more quests there is room for in the log
 ---@param options table? { travel = fun(a, b) }
 ---@return table plan
-function Route.PickUpHere(start, plan, yards, room, options)
+function Route.DoHere(start, plan, yards, room, options)
     travelFunction = options and options.travel
     local route = copy(plan.stops)
-    for index = 1, #route do
-        local stop, here = route[index], stopsHere(start, route, yards)
-        if room > 0 and index > here and stop.kind == "pickup" and not stop.quest.after and not stop.quest.needXp
-            and isWithin(start, stop.point, yards) then
-            table.remove(route, index)
-            table.insert(route, (cheapestPosition(start, route, stop.point, here + 1, true)), stop)
-            room = room - 1
+    --- @param last boolean? of places that cost the same take the last
+    local function bringForward(isWanted, last)
+        for index = 1, #route do
+            local stop, here = route[index], stopsHere(start, route, yards)
+            if index > here and isWithin(start, stop.point, yards) and isWanted(stop) then
+                table.remove(route, index)
+                table.insert(route, (cheapestPosition(start, route, stop.point, here + 1, last)), stop)
+            end
         end
     end
+    bringForward(function(stop)
+        return stop.kind == "turnin" and stop.index == 1 -- all there is left to do for the quest
+    end)
+    bringForward(function(stop)
+        if room <= 0 or stop.kind ~= "pickup" or stop.quest.after or stop.quest.needXp then
+            return false
+        end
+        room = room - 1
+        return true
+    end, true)
     local result = Route.Summarize(start, route)
     travelFunction = nil
     return result
@@ -815,6 +830,30 @@ function Route.AddErrands(start, plan, errands, options)
             work = Route.WORK_SECONDS.pickup, quest = quest, index = 1 }
         quest.stops[1] = stop
         table.insert(route, bestPosition, stop)
+    end
+    local result = Route.Summarize(start, route)
+    travelFunction = nil
+    return result
+end
+
+--- Makes one stop of the objectives of a quest that are done in the same area (see ns.Together). The
+--- last thing to do with a plan: the rules for the order count the stops of a quest one by one.
+---@param plan table from Route.Plan or Route.AddErrands
+---@param options table? { travel = fun(a, b) }
+---@return table plan
+function Route.Join(start, plan, options)
+    travelFunction = options and options.travel
+    local route = ns.Together.Join(plan.stops)
+    for _, stop in ipairs(route) do
+        if stop.parts then
+            local work, gain, previous = 0, 0, nil
+            for _, part in ipairs(stop.parts) do
+                -- The few steps from one to the next still take their time.
+                work = work + workOf(part) + (previous and travel(previous.point, part.point) or 0)
+                gain, previous = gain + (part.gain or 0), part
+            end
+            stop.work, stop.gain = work, gain
+        end
     end
     local result = Route.Summarize(start, route)
     travelFunction = nil

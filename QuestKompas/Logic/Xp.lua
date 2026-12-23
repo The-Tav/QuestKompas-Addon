@@ -98,6 +98,17 @@ function Xp.ForKill(creatureLevel, playerLevel)
     end
 end
 
+-- [levels above the player] = how much longer a fight takes than one at the player's own level.
+local FIGHT_FACTOR = { [3] = 1.35, [4] = 1.6, [5] = 2 }
+
+--- How much longer killing a creature takes for being above the player: from three levels up spells
+--- are resisted and blows miss far more often, on top of its extra health.
+---@param creatureLevel number 0 when unknown
+---@return number factor 1 or more
+function Xp.FightFactor(creatureLevel, playerLevel)
+    return FIGHT_FACTOR[math.min(5, math.floor(creatureLevel - playerLevel + 0.5))] or 1
+end
+
 --- How much a quest's XP is worth given how hard it is: orange quests (3-4 levels above you)
 --- take longer and risk deaths, red ones (5+) much more so. Turn-ins are not scaled: the work
 --- is done.

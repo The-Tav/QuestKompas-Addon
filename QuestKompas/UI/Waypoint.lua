@@ -54,15 +54,24 @@ local function isFree()
     return goal ~= nil and isOurs(goal.map, goal.x, goal.y)
 end
 
---- Sets the user waypoint and super-tracks it, but only when the target changed.
+--- Sets the user waypoint and super-tracks it, but only when the target changed. Like our own arrow it
+--- goes to the flight master or dock first, when the way there starts with one, and is gone while the
+--- player is in the middle of the step's area.
 ---@param entry table? ranked entry from ns.Planner
 function Waypoint.Update(entry)
     if not ns.Settings.Get("autoArrow") or not entry then
         return
     end
-    -- Like our own arrow: the flight master or dock first, when the way there starts with one.
-    local starts = entry.flight and entry.flight.from
-    local point = ns.Trail.NextPlace(starts and ns.Zones.GetPlayerPosition() or nil, entry)
+    local player = ns.Zones.GetPlayerPosition()
+    local point, via = ns.Trail.NextPlace(player, entry)
+    if player and not via then
+        local here, lead = ns.Area.Look(entry, player, GetTime())
+        if here and not lead then
+            Waypoint.Clear()
+            return
+        end
+        point = lead or point
+    end
     local x, y = point.x / 100, point.y / 100
     if entry.action.key == lastKey and point.uiMapId == ours.map and x == ours.x and y == ours.y then
         return

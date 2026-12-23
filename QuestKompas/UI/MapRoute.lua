@@ -323,7 +323,7 @@ local function drawArea(pin, size)
     local across = 0
     if farm then
         local x1, y1 = projection.At(farm.wx, farm.wy)
-        local x2, y2 = projection.At(farm.wx + 2 * Trail.FARM_YARDS, farm.wy)
+        local x2, y2 = projection.At(farm.wx + 2 * ns.Area.FARM_YARDS, farm.wy)
         across = math.sqrt(((x2 - x1) * mapWidth) ^ 2 + ((y2 - y1) * mapHeight) ^ 2)
     end
     pin.area:SetShown(across > size)

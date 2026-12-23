@@ -27,6 +27,7 @@ local BATTLEGROUNDS = { [2597] = true, [3277] = true, [3358] = true, [16606] = t
 
 local judged = {} -- { questId, key, action, point, reason = string?, last = boolean, tried = boolean }[]
 local taken = {} -- [key] = true: taken along in the last plan
+local tooHard = {} -- the first step of each red quest in the log, from ns.Candidates.FromQuestLog
 
 local function yards(player, point)
     return point.continent == player.continent and Util.Distance(point.wx, point.wy, player.wx, player.wy)
@@ -149,7 +150,7 @@ end
 ---                       left = table<number, string> ([questId] = why it could not be planned at all),
 ---                       hard = QuestOffer[] (red quests; only `questId` when from QuestieDB) }
 ---@param travel fun(a, b): number seconds
----@return table[] errands for ns.Route.AddErrands: the ones to take along
+---@return table[] errands for ns.Route.AddErrands: the ones to take along, and what can be handed in here
 function Nearby.Judge(player, plan, offered, travel)
     judged = {}
     local state = ns.PlayerState.state
@@ -174,9 +175,14 @@ function Nearby.Judge(player, plan, offered, travel)
 
     local seconds = plan.seconds + ns.Route.QUEST_OVERHEAD * plan.quests
     local pace = seconds > 0 and plan.earns / seconds or 0
-    local wanted = {}
+    local wanted, errands = {}, {}
     for _, quest in ipairs(offered.quests) do
         local first = quest.stops[1]
+        if first.kind == "turnin" and not planned[quest.questId] and yards(player, first.point) <= Nearby.YARDS then
+            -- Done, and handing it in is all that is left: worth the few steps, however little it pays.
+            errands[#errands + 1] = { key = first.action.key, point = first.point, budget = math.huge,
+                near = Nearby.YARDS, action = first.action }
+        end
         -- Not the ones that are not on offer yet: follow-ups and those of the next level.
         if first.kind == "pickup" and not quest.after and not quest.needXp
             and yards(player, first.point) <= Nearby.JUDGE_YARDS then
@@ -215,7 +221,7 @@ function Nearby.Judge(player, plan, offered, travel)
         end
         return a.questId < b.questId
     end)
-    local room, carry, errands = Nearby.Room(plan), Nearby.CARRY - carried(planned), {}
+    local room, carry = Nearby.Room(plan), Nearby.CARRY - carried(planned)
     taken = {}
     for index, entry in ipairs(wanted) do
         if index > carry then
@@ -241,15 +247,26 @@ local function distanceOf(entry, player)
     return distance < math.huge and distance or 0
 end
 
+--- The nearest place for a red quest in the log, as an entry for the list and for the window's step.
+---@return table? entry nil when there is none on this continent
+local function heldEntry(action, player)
+    local point, distance = ns.Scoring.NearestPoint(action.points, player)
+    return point and { key = action.key, questId = action.questId, action = action, point = point, score = 0,
+        distance = distance, reason = L.NEARBY_HARD:format(action.fromLevel) } or nil
+end
+
 --- The quests here that the route leaves out, each with the reason; the closest first, and those of
---- battlegrounds last.
+--- battlegrounds last. That is the ones on offer round the player, and the red ones in the log that
+--- are done in this zone.
 ---@param player table position
 ---@param ranked table[] the steps that are shown anyway
+---@param held table[]? red quests in the log, from ns.Candidates.FromQuestLog
 ---@return table[] entries { key, action, point, distance, reason }
-function Nearby.List(player, ranked)
+function Nearby.List(player, ranked, held)
+    tooHard = held or {}
     local found = {}
-    if not ns.Settings.Get("nearby") or ns.PlayerState.IsQuestLogFull() then
-        return found -- the window says so when the log is full
+    if not ns.Settings.Get("nearby") then
+        return found
     end
     local shown = {}
     for _, entry in ipairs(ranked) do
@@ -259,8 +276,16 @@ function Nearby.List(player, ranked)
     for _, quest in ipairs(tip and tip.fetch or {}) do
         shown["pickup:" .. quest.questId] = true -- the line about the dungeon has them
     end
+    for _, action in ipairs(tooHard) do
+        local entry = not shown[action.key] and not ns.Settings.IsHidden(action.questId)
+            and not ns.Settings.IsSkipped("nearby:" .. action.questId) and heldEntry(action, player)
+        if entry and entry.point.uiMapId == player.uiMapId then
+            found[#found + 1] = entry
+        end
+    end
     local state = ns.PlayerState.state
-    for _, entry in ipairs(judged) do
+    -- The window says so when the log is full.
+    for _, entry in ipairs(ns.PlayerState.IsQuestLogFull() and {} or judged) do
         if yards(player, entry.point) <= Nearby.YARDS and not shown[entry.key] and not state.activeSet[entry.questId]
             and not state.completed[entry.questId] and not ns.Settings.IsHidden(entry.questId) then
             if not entry.reason then
@@ -271,14 +296,14 @@ function Nearby.List(player, ranked)
                 end
             elseif not ns.Settings.IsSkipped("nearby:" .. entry.questId) then
                 found[#found + 1] = { key = entry.key, questId = entry.questId, action = entry.action,
-                    point = entry.point, reason = entry.reason, last = entry.last,
+                    point = entry.point, reason = entry.reason, last = entry.last or nil,
                     distance = distanceOf(entry, player) }
             end
         end
     end
     table.sort(found, function(a, b)
         if a.last ~= b.last then
-            return b.last
+            return b.last == true
         elseif a.distance ~= b.distance then
             return a.distance < b.distance
         end
@@ -304,9 +329,14 @@ function Nearby.Dismiss(questId)
 end
 
 --- A quest here as a step, when the player wants it all the same.
----@param key string "pickup:<questId>"
+---@param key string "pickup:<questId>", or the objective of a red quest in the log
 ---@return table? entry
 function Nearby.Entry(key, player)
+    for _, action in ipairs(tooHard) do
+        if action.key == key then
+            return heldEntry(action, player)
+        end
+    end
     local state = ns.PlayerState.state
     for _, entry in ipairs(judged) do
         if entry.key == key and not state.activeSet[entry.questId] and not state.completed[entry.questId] then

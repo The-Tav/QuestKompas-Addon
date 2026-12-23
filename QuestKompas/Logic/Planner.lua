@@ -20,7 +20,8 @@ Planner.ROUTE_REPLAN_SECONDS = 20
 Planner.FEW_QUESTS = 3
 Planner.NEXT_ZONE_MIN_QUESTS = 4
 Planner.FLIGHTPATH_DETOUR = 60  -- seconds worth spending to learn a flight point on the way
-Planner.FLIGHTPATH_LATER = 240  -- ... when it is in the zone the player is heading for next
+Planner.FLIGHTPATH_LATER = 240  -- ... when it is in a zone the player stays in or is heading for
+Planner.STAY_STOPS = 3          -- so many stops of the route in a zone are a stay
 
 local logActions, pickupActions, eligibleIds = {}, {}, {}
 local nextLevelIds = {} -- quests the player can take one level from now (for the route only)
@@ -28,6 +29,7 @@ local hardIds = {} -- quests on offer that show red in the game: not worth takin
 local extraOffers = {} -- the game's own offers that the scan did not find (see Data/Offers.lua)
 local hardOffers = {} -- ... and those of them that are red
 local unknownCount = 0
+local hardActions = {} -- red quests in the log, which the route leaves out
 local logDirty, pickupsDirty = true, true
 local routePlan, routeDirty, routePlannedAt = nil, true, 0
 local routeRoutine
@@ -37,6 +39,7 @@ local ranked = {}
 local wasOnTaxi = false
 local currentKey
 local pinnedKey -- chosen by the player from the list; stays first until done or unpinned
+local pinnedKeys = {} -- it and the other objectives of the same step
 local listeners = {}
 local status = L.STATUS_LOADING
 local view = { ranked = ranked, status = status, unknown = 0, companions = nil, logFull = false }
@@ -45,10 +48,29 @@ local scanFrame = CreateFrame("Frame")
 
 --- The listener gets a view table:
 --- { ranked = entry[], status = string?, unknown = n, pinnedKey = string?, logFull = bool,
----   companions = { turnin, pickup, total, entries }? }
+---   companions = { turnin, pickup, total, entries }?,
+---   others = entry[] (objectives of other quests in the area of the first step) }
 ---@param callback fun(view: table)
 function Planner.OnUpdate(callback)
     listeners[#listeners + 1] = callback
+end
+
+--- Makes a step the player's own choice, or lets go of it with nil.
+local function pin(key)
+    pinnedKey, pinnedKeys = key, { key }
+end
+
+--- Moves the chosen step to the front. One with several objectives stays chosen until the last of them
+--- is done, though its key goes with the first.
+---@return boolean found
+local function followPin()
+    for _, key in ipairs(pinnedKeys) do
+        if ns.Scoring.MoveToFront(ranked, key) then
+            pinnedKey, pinnedKeys = ranked[1].action.key, ns.Together.Keys(ranked[1].action)
+            return true
+        end
+    end
+    return false
 end
 
 local function notify()
@@ -61,6 +83,7 @@ local function notify()
     -- "Also here" only makes sense when the suggestion is a visit to an NPC.
     local visit = top and top.action.kind ~= "objective" and top.action.kind ~= "farm"
     view.companions = visit and ns.Scoring.Companions(ranked) or nil
+    view.others = ns.Together.Others(ranked, ns.Group.State().activeSet)
     for _, callback in ipairs(listeners) do
         callback(view)
     end
@@ -225,7 +248,7 @@ local function applyHysteresis(list)
     end
     for index = 2, #list do
         local entry = list[index]
-        if entry.action.key == currentKey then
+        if ns.Together.Has(entry.action, currentKey) then
             if entry.score >= list[1].score * Planner.KEEP_CURRENT_RATIO then
                 table.remove(list, index)
                 table.insert(list, 1, entry)
@@ -242,7 +265,7 @@ function Planner.Tick()
     end
     if logDirty then
         logDirty = false
-        logActions, unknownCount = ns.Candidates.FromQuestLog(ns.PlayerState.state)
+        logActions, unknownCount, hardActions = ns.Candidates.FromQuestLog(ns.PlayerState.state)
     end
     if pickupsDirty and not scanRoutine then
         startScan()
@@ -262,8 +285,8 @@ function Planner.Tick()
     if ns.Settings.Get("learnPaths") then
         ns.Paths.Record(player, GetTime(), walked)
     end
-    if wasOnTaxi and not onTaxi then
-        routeDirty = true -- landed: plan from here
+    if (wasOnTaxi and not onTaxi) or ns.FlightPoints.Look(player) then
+        routeDirty = true -- landed: plan from here; or there are more flight paths to plan with
     end
     wasOnTaxi = onTaxi
     if not player then
@@ -292,7 +315,7 @@ function Planner.Tick()
             travel = function() return (Planner.TravelFrom(player)) end })
         view.dungeon = ns.Dungeons.Tip()
     end
-    if pinnedKey and not ns.Scoring.MoveToFront(ranked, pinnedKey) then
+    if pinnedKey and not followPin() then
         -- Not a step of the route: something from the town checklist, a dungeon's entrance or a quest
         -- here that the route leaves out.
         local extra = ns.Town.Entry(pinnedKey, player) or ns.Dungeons.Entry(pinnedKey, player)
@@ -300,10 +323,10 @@ function Planner.Tick()
         if extra then
             table.insert(ranked, 1, extra)
         else
-            pinnedKey = nil -- done, or no longer possible
+            pin(nil) -- done, or no longer possible
         end
     end
-    view.nearby = ns.Settings.Get("routeMode") and ns.Nearby.List(player, ranked) or nil
+    view.nearby = ns.Settings.Get("routeMode") and ns.Nearby.List(player, ranked, hardActions) or nil
     if not pinnedKey and not view.route then
         applyHysteresis(ranked)
     end
@@ -452,14 +475,15 @@ local function buildRoute(player)
                 or L.FARM_AWHILE:format(minutes)
         end
     end
-    plan = ns.Route.PickUpHere(player, plan, ns.Nearby.YARDS, ns.Nearby.Room(plan), { travel = travel })
+    plan = ns.Route.DoHere(player, plan, ns.Nearby.YARDS, ns.Nearby.Room(plan), { travel = travel })
     local errands = ns.Nearby.Judge(player, plan, { quests = quests, left = left, hard = hardOffers }, travel)
-    for _, more in ipairs({ Planner.FlightPathErrands(player, continentMap), ns.Dungeons.Errands() }) do
+    for _, more in ipairs({ Planner.FlightPathErrands(player, continentMap, plan), ns.Dungeons.Errands() }) do
         for _, errand in ipairs(more) do
             errands[#errands + 1] = errand
         end
     end
     plan = ns.Route.AddErrands(player, plan, errands, { travel = travel, yield = yield, keep = currentKey })
+    plan = ns.Route.Join(player, plan, { travel = travel })
     ns.Group.ShareRoute(plan)
     return plan
 end
@@ -500,54 +524,64 @@ function Planner.NextZoneTravel(player, nextZone)
     return nextZoneTravel.how
 end
 
+--- The zones a flight path will pay in: where the player is heading next, and where the plan has them
+--- work for a while, such as a zone they have just come to.
+---@param plan table from ns.Route.Plan
+---@return table<number, boolean> [uiMapId] = true
+local function zonesToStayIn(player, plan)
+    local zones, stops = {}, {}
+    local nextZone = Planner.NextZone(player)
+    if nextZone then
+        zones[nextZone.uiMapId] = true
+    end
+    for _, stop in ipairs(plan.stops) do
+        local uiMapId = stop.point.uiMapId
+        stops[uiMapId] = (stops[uiMapId] or 0) + 1
+        if stops[uiMapId] >= Planner.STAY_STOPS then
+            zones[uiMapId] = true
+        end
+    end
+    return zones
+end
+
 --- Flight points worth learning: any the route passes close to (a detour of up to
---- FLIGHTPATH_DETOUR seconds), and with a bigger allowance the ones in the zone the player is
---- heading for next, since they will be used later. One right here comes before the route leaves.
---- A flight master is also worth a visit when we do not know whether the player has the point: the
---- map there tells it, for all the others on the continent too (see ns.FlightPoints).
-function Planner.FlightPathErrands(player, continentMap)
+--- FLIGHTPATH_DETOUR seconds), and with a bigger allowance those in the zones the player stays in.
+--- One right here comes before the route leaves, and so does a look at the flight master's map while we
+--- only think that the player has the point (see ns.FlightPoints).
+function Planner.FlightPathErrands(player, continentMap, plan)
     if not continentMap then
         return {}
     end
     local faction = ns.PlayerState.state.faction
-    local later = {}
-    local nextZone = Planner.NextZone(player)
-    if nextZone then
-        for _, node in ipairs(ns.FlightPoints.Missing(nextZone.uiMapId, faction)) do
-            later[node.nodeID] = true
+    local stay = zonesToStayIn(player, plan)
+    local missing, closest, closestYards = {}, nil, nil
+    for _, node in ipairs(ns.FlightPoints.Missing(continentMap, faction)) do
+        if node.point == node then
+            local mapId, x, y = ns.Zones.ToZoneMap(continentMap, node)
+            node.point = { continent = node.continent, wx = node.wx, wy = node.wy, uiMapId = mapId, x = x, y = y }
+        end
+        local yards = node.point.continent == player.continent
+            and ns.Util.Distance(node.point.wx, node.point.wy, player.wx, player.wy) or math.huge
+        node.near = yards <= ns.Nearby.YARDS
+        if node.near or not node.unsure then
+            missing[#missing + 1] = node
+        end
+        if not node.unsure and (not closest or yards < closestYards) then
+            closest, closestYards = node, yards
         end
     end
-    local missing = ns.FlightPoints.Missing(continentMap, faction)
-    if #ns.FlightPoints.Known(continentMap, faction) == 0 then
-        -- Without a single one the whole route is on foot, so the closest is worth a longer way.
-        local closest, closestYards
-        for _, node in ipairs(missing) do
-            local yards = node.continent == player.continent
-                and ns.Util.Distance(node.wx, node.wy, player.wx, player.wy) or math.huge
-            if not closest or yards < closestYards then
-                closest, closestYards = node, yards
-            end
-        end
-        if closest then
-            later[closest.nodeID] = true
-        end
-    end
+    -- Without a single one the whole route is on foot, so the closest is worth a longer way.
+    local first = #ns.FlightPoints.Known(continentMap, faction) == 0 and closest or nil
     local errands = {}
     for _, node in ipairs(missing) do
         local key = "flightpath:" .. node.nodeID
         if not ns.Settings.IsHidden(key) and not ns.Settings.IsSkipped(key) then
-            local point = node.point
-            if point == node then
-                local mapId, x, y = ns.Zones.ToZoneMap(continentMap, node)
-                point = { continent = node.continent, wx = node.wx, wy = node.wy, uiMapId = mapId, x = x, y = y }
-            end
-            local here = point.continent == player.continent
-                and ns.Util.Distance(point.wx, point.wy, player.wx, player.wy) <= ns.Nearby.YARDS
             errands[#errands + 1] = {
-                key = key, point = point, near = here and ns.Nearby.YARDS or nil,
-                budget = later[node.nodeID] and Planner.FLIGHTPATH_LATER or Planner.FLIGHTPATH_DETOUR,
+                key = key, point = node.point, near = node.near and ns.Nearby.YARDS or nil,
+                budget = (node == first or stay[node.point.uiMapId]) and Planner.FLIGHTPATH_LATER
+                    or Planner.FLIGHTPATH_DETOUR,
                 action = { key = key, kind = "flightpath", questId = key, title = node.name,
-                    detail = node.seen and L.FLIGHTPATH_DETAIL or L.FLIGHTPATH_ASK, xp = 0 },
+                    detail = node.unsure and L.FLIGHTPATH_ASK or L.FLIGHTPATH_DETAIL, xp = 0 },
             }
         end
     end
@@ -603,6 +637,31 @@ local function stale(stop)
     return stop.kind == "pickup" and state.activeSet[questId] == true
 end
 
+--- What is left to do at a stop: the stop itself, or those of its objectives that are not done yet.
+---@return RouteStop[] empty when the game has overtaken all of it
+local function whatIsLeft(stop)
+    local left = {}
+    for _, part in ipairs(stop.parts or { stop }) do
+        if not stale(part) then
+            local objective = logObjective(part)
+            if objective and objective.text then
+                part.action.detail = objective.text -- the count goes up between two plans
+            end
+            left[#left + 1] = part
+        end
+    end
+    return left
+end
+
+--- Whether the player has hidden the quest of a step or skipped anything in it.
+local function isUnwanted(action)
+    local unwanted = isExcluded(action.questId)
+    for _, key in ipairs(ns.Together.Keys(action)) do
+        unwanted = unwanted or isExcluded(nil, key)
+    end
+    return unwanted
+end
+
 --- Returns the planned stops as ranked entries, in route order, and starts a new plan when
 --- something changed or the plan is getting old.
 ---@return table[]
@@ -622,15 +681,14 @@ function Planner.RouteEntries(player)
     end
     local entries = {}
     for _, stop in ipairs(routePlan and routePlan.stops or {}) do
-        local left = shared and isExcluded(stop.action.questId) or shared and isExcluded(nil, stop.key)
-        if not left and not stale(stop) then
-            local point = stop.point
-            local objective = logObjective(stop)
-            if objective and objective.text then
-                stop.action.detail = objective.text -- the count goes up between two plans
+        local left = shared and isUnwanted(stop.action) and {} or whatIsLeft(stop)
+        if left[1] then
+            local actions, point = {}, left[1].point
+            for index, part in ipairs(left) do
+                actions[index] = part.action
             end
             entries[#entries + 1] = {
-                action = stop.action, point = point, order = #entries + 1, leg = stop.leg, score = 0,
+                action = ns.Together.Action(actions), point = point, order = #entries + 1, leg = stop.leg, score = 0,
                 flight = stop.flight,
                 distance = point.continent == player.continent
                     and ns.Util.Distance(point.wx, point.wy, player.wx, player.wy) or 0,
@@ -661,7 +719,7 @@ function Planner.RankNearby(player)
         end
     end
 
-    return ns.Scoring.Rank(all, player, ns.Settings.IsSkipped)
+    return ns.Together.Join(ns.Scoring.Rank(all, player, ns.Settings.IsSkipped))
 end
 
 function Planner.Start()
@@ -684,9 +742,11 @@ end
 function Planner.SkipTop()
     local top = ranked[1]
     if top then
-        ns.Settings.Skip(top.action.key, Planner.SKIP_SECONDS)
+        for _, key in ipairs(ns.Together.Keys(top.action)) do
+            ns.Settings.Skip(key, Planner.SKIP_SECONDS)
+        end
         if pinnedKey == top.action.key then
-            pinnedKey = nil
+            pin(nil)
         end
         currentKey = nil
         routeDirty = true
@@ -697,13 +757,13 @@ end
 --- Makes a suggestion the target until it is done (or unpinned), whatever the score says.
 ---@param key string action key
 function Planner.Pin(key)
-    pinnedKey = key
+    pin(key)
     currentKey = key
     Planner.Tick()
 end
 
 function Planner.Unpin()
-    pinnedKey = nil
+    pin(nil)
     currentKey = nil -- let the best suggestion take over at once
     Planner.Tick()
 end
@@ -719,7 +779,7 @@ function Planner.HideTopQuest()
         ns.Settings.Hide(top.action.questId)
         ns.Util.Print(L.CMD_HIDDEN:format(top.action.title))
         if pinnedKey == top.action.key then
-            pinnedKey = nil
+            pin(nil)
         end
         currentKey = nil
         Planner.MarkAllDirty()

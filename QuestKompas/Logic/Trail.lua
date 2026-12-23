@@ -25,7 +25,6 @@ Trail.RETRY_SECONDS = 5         -- after a refusal: combat, still loading ...
 Trail.PATIENCE_SECONDS = 20     -- an answer that has not come by now is not coming
 Trail.POLL_SECONDS = 0.2
 Trail.MAX_ANSWERS = 300
-Trail.FARM_YARDS = 75           -- a place to farm is an area this far around its middle, not a point
 
 local entries = {}
 local signature = ""
@@ -70,7 +69,7 @@ local function build(player)
                 return
             end
             list[#list + 1] = { stop = index, kind = entry.action.kind, mode = mode, from = a, to = b, live = live,
-                area = b == point and entry.action.kind == "farm", continent = b.continent, key = keyOf(a, b) }
+                last = b == point, continent = b.continent, key = keyOf(a, b) }
         end
         if how and how.hearth then
             add("walk", how.hearth, point)
@@ -185,10 +184,15 @@ local function poll(now)
     end
 end
 
---- The way from the player to the first place: the one the arrow follows too.
+--- The way from the player to the first place: the one the arrow follows too, and like the arrow it
+--- ends where the area of the step begins (ns.Area).
 local function refreshLive(piece, player, now)
-    local there = piece.area
-        and Util.Distance(player.wx, player.wy, piece.to.wx, piece.to.wy) <= Trail.FARM_YARDS
+    local there, to = false, piece.to
+    if piece.last then
+        local lead
+        there, lead = ns.Area.Look(entries[piece.stop], player, now)
+        there, to = there and not lead, lead or to
+    end
     if there or ns.WalkMaps.Leading() then -- in the other case that addon draws the way it leads
         if not piece.points or #piece.points > 0 then
             piece.points, piece.known, liveFrom = {}, false, nil
@@ -198,13 +202,13 @@ local function refreshLive(piece, player, now)
     end
     local points, index
     if ns.Settings.Get("walkMaps") then
-        ns.WalkMaps.NextPoint(player, piece.to, now)
-        points, index = ns.WalkMaps.Ahead(piece.to)
+        ns.WalkMaps.NextPoint(player, to, now)
+        points, index = ns.WalkMaps.Ahead(to)
     end
     -- While the shortest way is being worked out nothing is drawn as if it were known: a path walked
     -- before may be a long way round.
-    if not points and ns.Settings.Get("learnPaths") and not ns.WalkMaps.Searching(piece.to) then
-        points, index = ns.Paths.Ahead(player, piece.to, now)
+    if not points and ns.Settings.Get("learnPaths") and not ns.WalkMaps.Searching(to) then
+        points, index = ns.Paths.Ahead(player, to, now)
     end
     local moved = not liveFrom or Util.Distance(liveFrom.wx, liveFrom.wy, player.wx, player.wy) >= 1
     if not moved and points == liveWay and index == liveIndex and piece.points then
@@ -216,7 +220,7 @@ local function refreshLive(piece, player, now)
         line[#line + 1] = points[i] -- what is behind the player is walked already
     end
     if #line == 1 then
-        line[2] = { wx = piece.to.wx, wy = piece.to.wy }
+        line[2] = { wx = to.wx, wy = to.wy }
     end
     piece.points, piece.known = line, points ~= nil
     liveVersion = liveVersion + 1
@@ -226,8 +230,8 @@ end
 --- what keeps the search going.
 ---@param player table? where the player walks from; nil while flying or where the game hides it
 ---@param now number seconds
----@return table[] pieces { stop, kind, mode, continent, live, known, points = { wx, wy }[] (none in
----                 the middle of the area to farm) }
+---@return table[] pieces { stop, kind, mode, continent, live, known, points = { wx, wy }[] (none
+---                 once the player is where the step is done) }
 ---@return number version changes when anything but the first piece did
 ---@return number liveVersion changes when the piece from the player did
 function Trail.Pieces(player, now)

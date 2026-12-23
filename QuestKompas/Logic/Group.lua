@@ -326,7 +326,8 @@ function Group.SetOffers(questIds)
 end
 
 --- The host's plan, for the others. Only steps that concern quests are shared: a flight path or a
---- place to farm is each player's own business.
+--- place to farm is each player's own business. Each objective goes by itself, also those that are one
+--- step here: the others join them the same way, and older versions understand it too.
 ---@param plan table from ns.Route
 function Group.ShareRoute(plan)
     if not Group.IsHost() then
@@ -334,10 +335,10 @@ function Group.ShareRoute(plan)
         return
     end
     local out = { ("%d,%d,%d,%d"):format(plan.seconds, plan.xp, plan.earns or plan.xp, plan.quests) }
-    for _, stop in ipairs(plan.stops) do
+    for _, stop in ipairs(ns.Together.Split(plan.stops)) do
         local letter, action, point = KIND_LETTERS[stop.kind], stop.action, stop.point
         if letter and type(action.questId) == "number" and point.uiMapId and #out <= Group.MAX_STOPS then
-            local index = action.key:match("^objective:%d+:(%d+)$")
+            local index = ns.Together.IndexOf(action)
             out[#out + 1] = ("%s%d%s@%d,%.1f,%.1f"):format(letter, action.questId, index and "." .. index or "",
                 point.uiMapId, point.x, point.y)
         end
@@ -605,14 +606,33 @@ local function standing(kind, index, entry, offered, completed)
     return (entry.ready or entry.finished(index)) and "done" or "need"
 end
 
+--- The same for several objectives in one step: somebody who needs one of them needs the step.
+local function needsAny(actions)
+    local own, names, listed, anyDone = nil, {}, {}, false
+    for _, action in ipairs(actions) do
+        local mine, others, done = Group.Needs(action)
+        own = (own == "need" or mine == "need") and "need" or own or mine
+        anyDone = anyDone or done
+        for _, name in ipairs(others) do
+            if not listed[name] then
+                listed[name], names[#names + 1] = true, name
+            end
+        end
+    end
+    return own, names, anyDone
+end
+
 --- Who a step of the route is for.
----@param action table { kind, questId, key }
+---@param action table { kind, questId, key, parts? }
 ---@return string? own "need", "done" or nil
 ---@return string[] names of the others who need it
 ---@return boolean anyDone somebody is through with it
 function Group.Needs(action)
+    if action.parts then
+        return needsAny(action.parts)
+    end
     local state, questId = ns.PlayerState.state, action.questId
-    local index = tonumber(action.key:match(":%d+:(%d+)$"))
+    local index = ns.Together.IndexOf(action)
     local entry = state.active[questId]
     local own = standing(action.kind, index, entry and { ready = entry.ready, finished = function(at)
         local objective = entry.objectives[at]
@@ -671,6 +691,7 @@ function Group.Plan(player, travel)
             stops[#stops + 1] = { kind = stop.kind, key = action.key, point = stop.point, action = action }
         end
     end
+    stops = ns.Together.Join(stops)
     ns.Route.Legs(player, stops, travel)
     return { stops = stops, seconds = route.seconds, xp = route.xp, earns = route.earns, quests = route.quests,
         shared = true }

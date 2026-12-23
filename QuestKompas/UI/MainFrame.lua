@@ -21,6 +21,7 @@ local L, Util, Theme, Steps = ns.L, ns.Util, ns.Theme, ns.Steps
 local metrics = Theme.metrics
 
 local MAX_ROWS = 8
+local MAX_OTHERS = 2 -- lines about other quests in the area; the route under the step has the rest
 local COMBAT_ALPHA = 0.35
 
 local frame
@@ -43,6 +44,15 @@ local function companionText(companions)
         parts[#parts + 1] = L.ALSO_PICKUP:format(companions.pickup)
     end
     return L.ALSO_HERE:format(table.concat(parts, ", "))
+end
+
+--- What can be done for other quests while the player is in the area of the step.
+local function othersText(others)
+    local lines = {}
+    for index = 1, math.min(#(others or {}), MAX_OTHERS) do
+        lines[index] = L.ALSO_HERE:format(Steps.InOneLine(others[index].action))
+    end
+    return table.concat(lines, "\n")
 end
 
 local function playerMapId()
@@ -493,9 +503,12 @@ local function wasDone()
     if not quest then
         return false
     end
-    local index = tonumber(action.key:match(":(%d+)$"))
-    local objective = index and quest.objectives[index]
-    return quest.ready == true or (objective ~= nil and objective.finished == true)
+    local done = true
+    for _, part in ipairs(action.parts or { action }) do
+        local objective = quest.objectives[ns.Together.IndexOf(part)]
+        done = done and objective ~= nil and objective.finished == true
+    end
+    return quest.ready == true or done
 end
 
 --- A short green flash when a step was done.
@@ -520,7 +533,7 @@ local function renderStep(view)
     end
     local action = top.action
     Theme.SetIcon(step.icon, action.kind)
-    step.distance:SetText(Steps.Distance(top))
+    step.distance:SetText(Steps.Distance(top, not top.flight and ns.Zones.GetPlayerPosition() or nil))
     step.title:SetText(Steps.ColoredTitle(action))
     step.sentence:SetText(Steps.Sentence(top, playerMapId()))
     local notes = {}
@@ -533,6 +546,7 @@ local function renderStep(view)
     note(Steps.Notes(action, Theme.Say))
     note(ns.Tips.For(action))
     note(companionText(view.companions))
+    note(othersText(view.others))
     note(levelUpAt == 1 and action.kind == "turnin" and L.LEVEL_UP_HERE:format(ns.PlayerState.state.level + 1))
     note(view.pinnedKey == action.key and L.PINNED)
     step.notes:SetText(table.concat(notes, "\n"))

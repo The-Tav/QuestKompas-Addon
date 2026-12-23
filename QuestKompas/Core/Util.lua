@@ -49,6 +49,15 @@ function Util.Distance(x1, y1, x2, y2)
     return sqrt(dx * dx + dy * dy)
 end
 
+--- Whether a name says that the thing is a leftover in the game's data. Blizzard renames what it takes
+--- out of use to put it at the end of its lists, such as "zzOLDRiverglades, Farholde Keep".
+---@param name string?
+---@return boolean
+function Util.IsLeftover(name)
+    return name ~= nil and (name:find("^zz") ~= nil or name:find("^<?UNUSED") ~= nil
+        or name:find("DEPRECATED", 1, true) ~= nil)
+end
+
 --- Gives a sentence its first capital, also behind a colour code.
 ---@param text string
 ---@return string

@@ -85,6 +85,21 @@ function Database.Quest(questId)
     return record
 end
 
+local GIVER_FIELDS = { "startedBy", "finishedBy" }
+
+--- Whoever gives a quest or takes it back. Not cached: this is asked once for each completed quest.
+---@return number[] npcIds
+function Database.QuestNpcs(questId)
+    local npcIds = {}
+    local values = lib().Quest.GetAll(questId, GIVER_FIELDS) or {}
+    for index = 1, #GIVER_FIELDS do
+        for _, npcId in ipairs(values[index] and values[index][1] or {}) do
+            npcIds[#npcIds + 1] = npcId
+        end
+    end
+    return npcIds
+end
+
 local function cachedName(entity, id)
     local cache = nameCache[entity]
     local name = cache[id]

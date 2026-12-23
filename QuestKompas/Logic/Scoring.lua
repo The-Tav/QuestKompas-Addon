@@ -79,11 +79,12 @@ function Scoring.Rank(actions, player, isSkipped)
     return scored
 end
 
---- Moves the entry with the given action key to the front. Used for a pinned suggestion.
+--- Moves the entry with the given action key to the front, or the one that key is a part of (see
+--- ns.Together). Used for a pinned suggestion.
 ---@return boolean found
 function Scoring.MoveToFront(list, key)
     for index = 1, #list do
-        if list[index].action.key == key then
+        if ns.Together.Has(list[index].action, key) then
             if index > 1 then
                 table.insert(list, 1, table.remove(list, index))
             end

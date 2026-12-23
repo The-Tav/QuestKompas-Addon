@@ -59,7 +59,8 @@ function Steps.ColoredTitle(action)
     return tag and title .. " " .. Theme.Say("textMuted", tag) or title
 end
 
---- What to do, in a sentence. Names the zone too when it is not the one the player is in.
+--- What to do, in a sentence; several objectives in one area get a line each, like in the game's own
+--- list. Names the zone too when it is not the one the player is in.
 ---@param playerMapId number?
 ---@return string empty when the name says it all
 function Steps.Sentence(entry, playerMapId)
@@ -73,10 +74,17 @@ function Steps.Sentence(entry, playerMapId)
         if text == "" then
             text = zone
         else
+            text = text:gsub("\n", ", ") -- the zone goes for all of them
             text = (words and L.STEP_IN_ZONE or L.STEP_ZONE):format(text, zone)
         end
     end
     return action.needLevel and L.STEP_LEVEL:format(text, action.needLevel) or text
+end
+
+--- "[33] Syndicate Assassins, 0/8 Syndicate Thief slain": another quest in a line of its own.
+function Steps.InOneLine(action)
+    local detail = action.detail and action.detail:gsub("\n", ", ")
+    return detail and Steps.ColoredTitle(action) .. ", " .. detail or Steps.ColoredTitle(action)
 end
 
 --- What else there is to know before going: for which dungeon, for whom, whether to go alone, and
@@ -120,7 +128,11 @@ function Steps.Travel(how)
 end
 
 --- The walk there when it is known, like the arrow says; else as the crow flies.
-function Steps.Distance(entry)
+---@param player table? given for the next step only: whether they are in the middle of it already
+function Steps.Distance(entry, player)
+    if player and ns.Area.Look(entry, player, GetTime()) then
+        return L.HERE
+    end
     local walk = ns.WalkMaps.YardsTo(entry.point, GetTime())
     return L.YARDS:format(Util.FormatNumber(math.max(entry.distance, walk or 0)))
 end

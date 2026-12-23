@@ -217,7 +217,7 @@ function Zones.MapName(uiMapId)
     return name
 end
 
-local CONTINENT_TYPE = 2 -- Enum.UIMapType.Continent
+local CONTINENT_TYPE, ZONE_TYPE = 2, 3 -- Enum.UIMapType.Continent and Zone
 
 --- The continent map a map belongs to, by walking up the parents.
 ---@return number? uiMapId
@@ -234,6 +234,50 @@ function Zones.ContinentMap(uiMapId)
         mapId = info.parentMapID
     end
     return nil
+end
+
+--- The continent maps of the world a map belongs to.
+---@return number[] uiMapIds
+function Zones.Continents(uiMapId)
+    local world, found = uiMapId, {}
+    for _ = 1, 10 do
+        local info = C_Map.GetMapInfo(world)
+        if not info or not info.parentMapID or info.parentMapID == 0 then
+            break
+        end
+        world = info.parentMapID
+    end
+    for _, info in ipairs(C_Map.GetMapChildrenInfo(world, CONTINENT_TYPE, true) or {}) do
+        found[#found + 1] = info.mapID
+    end
+    return found
+end
+
+--- Whether the player has been somewhere: the game remembers which areas a character has explored, and
+--- lifts the fog from its maps there. Zones overlap on their maps, and a city shows on the map of the
+--- zone round it, so every zone map with the place on it is asked.
+---@param continentMapId number
+---@param place table { continent, wx, wy }
+---@return boolean
+function Zones.IsExplored(continentMapId, place)
+    if not C_MapExplorationInfo or not C_Map.GetMapPosFromWorldPos then
+        return false
+    end
+    local world = CreateVector2D(place.wx, place.wy)
+    for _, info in ipairs(C_Map.GetMapChildrenInfo(continentMapId, ZONE_TYPE, true) or {}) do
+        local _, position = C_Map.GetMapPosFromWorldPos(place.continent, world, info.mapID)
+        if position then
+            local x, y = position:GetXY()
+            if x > 0 and x < 1 and y > 0 and y < 1 then
+                -- Only a guess hangs on this, so a map the client will not answer for is just left out.
+                local ok, areas = pcall(C_MapExplorationInfo.GetExploredAreaIDsAtPosition, info.mapID, position)
+                if ok and areas and #areas > 0 then
+                    return true
+                end
+            end
+        end
+    end
+    return false
 end
 
 --- A place on a continent map as the zone map there shows it.

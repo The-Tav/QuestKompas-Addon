@@ -101,7 +101,8 @@ local function itemDroppers(itemId)
 end
 
 --- Flattens a quest's database objectives into named entries that know their points, and the
---- creatures to kill for them (npcIds, nil when there is nothing to kill).
+--- creatures to kill for them (npcIds, nil when there is nothing to kill). points() is a sample where
+--- there are very many, points(true) all of them.
 --- Groups: [1] creatures, [2] objects, [3] items, [5] kill credit (see QuestieDB General.t.lua).
 function databaseObjectives(record)
     local entries = {}
@@ -111,7 +112,7 @@ function databaseObjectives(record)
         local npcId = row[1]
         entries[#entries + 1] = {
             name = row[2] or ns.Database.NpcName(npcId),
-            points = function() return ns.Locations.ForNpc(npcId) end,
+            points = function(all) return ns.Locations.ForNpc(npcId, all) end,
             npcIds = function() return { npcId } end,
         }
     end
@@ -119,14 +120,14 @@ function databaseObjectives(record)
         local objectId = row[1]
         entries[#entries + 1] = {
             name = row[2] or ns.Database.ObjectName(objectId),
-            points = function() return ns.Locations.ForObject(objectId) end,
+            points = function(all) return ns.Locations.ForObject(objectId, all) end,
         }
     end
     for _, row in ipairs(objectives[3] or {}) do
         local itemId = row[1]
         entries[#entries + 1] = {
             name = row[2] or ns.Database.ItemName(itemId),
-            points = function() return ns.Locations.ForItem(itemId) end,
+            points = function(all) return ns.Locations.ForItem(itemId, all) end,
             npcIds = function() return itemDroppers(itemId) end,
         }
     end
@@ -134,10 +135,10 @@ function databaseObjectives(record)
         local npcIds, rootNpcId = row[1] or {}, row[2]
         entries[#entries + 1] = {
             name = row[3] or ns.Database.NpcName(rootNpcId),
-            points = function()
+            points = function(all)
                 local points = {}
                 for _, npcId in ipairs(npcIds) do
-                    for _, point in ipairs(ns.Locations.ForNpc(npcId)) do
+                    for _, point in ipairs(ns.Locations.ForNpc(npcId, all)) do
                         points[#points + 1] = point
                     end
                 end
@@ -150,14 +151,14 @@ function databaseObjectives(record)
     if trigger and trigger[2] then
         entries[#entries + 1] = {
             name = trigger[1],
-            points = function() return ns.Locations.ForSpawnList(trigger[2], trigger[1]) end,
+            points = function(all) return ns.Locations.ForSpawnList(trigger[2], trigger[1], all) end,
         }
     end
     for _, row in ipairs(record.extraObjectives or {}) do
         if row[1] then
             entries[#entries + 1] = {
                 name = row[3],
-                points = function() return ns.Locations.ForSpawnList(row[1], row[3]) end,
+                points = function(all) return ns.Locations.ForSpawnList(row[1], row[3], all) end,
             }
         end
     end
@@ -212,10 +213,10 @@ function Candidates.MatchObjectives(logObjectives, entries)
     return result
 end
 
-local function collectPoints(entries)
+local function collectPoints(entries, all)
     local points = {}
     for _, entry in ipairs(entries) do
-        for _, point in ipairs(entry.points()) do
+        for _, point in ipairs(entry.points(all)) do
             points[#points + 1] = point
         end
     end
@@ -248,6 +249,23 @@ local function openObjectives(questId, entry, record)
         pinUsed = pinUsed or pinned
     end
     return steps
+end
+
+--- Every place where one objective can be done, not a sample: what is around a player who is there.
+---@param index number the objective's
+---@return table[] points none when QuestieDB does not know
+function Candidates.Spots(questId, index, playerState)
+    local record, entry = ns.Database.Quest(questId), playerState.active[questId]
+    local entries = record and databaseObjectives(record) or {}
+    if not entry then
+        return collectPoints({ entries[index] }, true)
+    end
+    for _, match in ipairs(Candidates.MatchObjectives(entry.objectives, entries)) do
+        if match.index == index then
+            return collectPoints(match.entries, true)
+        end
+    end
+    return {}
 end
 
 --- Where to hand in a quest from the log.
@@ -284,11 +302,19 @@ function Candidates.Unplaced(playerState)
     return wanted
 end
 
+--- A red quest in the log with work left waits, the same as one that is not taken yet. What is done
+--- can be handed in at any level, and what somebody else in the group has (ns.Group) is theirs.
+---@return boolean
+local function isTooHard(entry, record, level)
+    return not entry.ready and not entry.foreign and record ~= nil and (ns.Eligibility.IsRed(record, level))
+end
+
 --- Actions for quests in the log. Quests whose places are unknown are counted, not dropped
 --- silently, so the window can say how many it could not place.
 ---@return table[] actions, number unknownCount
+---@return table[] tooHard one action for each red quest, with `fromLevel`: when the route takes it
 function Candidates.FromQuestLog(playerState)
-    local actions, unknown = {}, 0
+    local actions, unknown, tooHard = {}, 0, {}
     local level = playerState.level
     for questId, entry in pairs(playerState.active) do
         local record = ns.Database.Quest(questId)
@@ -310,22 +336,30 @@ function Candidates.FromQuestLog(playerState)
             else
                 local steps = openObjectives(questId, entry, record)
                 local share = xp / math.max(1, #steps)
+                local list, wait = actions, isTooHard(entry, record, level)
+                if wait then
+                    list = {}
+                end
                 for _, step in ipairs(steps) do
                     if #step.points > 0 then
-                        actions[#actions + 1] = {
+                        list[#list + 1] = {
                             key = KIND_OBJECTIVE .. ":" .. questId .. ":" .. step.index,
                             kind = KIND_OBJECTIVE, questId = questId, title = title,
                             detail = step.text, xp = share, points = step.points,
                             difficulty = (record and difficulty(record, level) or 1) * worth,
                         }
-                    elseif not ns.Dungeons.Of(record) then
+                    elseif not wait and not ns.Dungeons.Of(record) then
                         unknown = unknown + 1
                     end
+                end
+                if wait and list[1] and not ns.Dungeons.Of(record) then
+                    list[1].fromLevel = select(2, ns.Eligibility.IsRed(record, level))
+                    tooHard[#tooHard + 1] = list[1]
                 end
             end
         end
     end
-    return actions, unknown
+    return actions, unknown, tooHard
 end
 
 --- Pick-up action for a quest the game itself offers but our scan did not find: from QuestieDB
@@ -408,9 +442,9 @@ function Candidates.InvalidateCache()
     wipe(eliteCache)
 end
 
---- XP the kills for an objective give, on top of the quest's own reward.
----@param units number how many are still needed
-local function killXp(cacheKey, entries, units, playerLevel)
+--- The level of what has to be killed for an objective, on average.
+---@return number|false level 0 when unknown, false when there is nothing to kill
+local function creatureLevelOf(cacheKey, entries)
     local creatureLevel = creatureCache[cacheKey]
     if creatureLevel == nil then
         local sum, count, any = 0, 0, false
@@ -426,8 +460,7 @@ local function killXp(cacheKey, entries, units, playerLevel)
         creatureLevel = any and (count > 0 and sum / count or 0)
         creatureCache[cacheKey] = creatureLevel
     end
-    return creatureLevel and units * ns.Xp.ForKill(creatureLevel, playerLevel)
-        * ns.Xp.KILL_FACTOR * ns.Xp.REST_FACTOR or 0
+    return creatureLevel
 end
 
 local function clustersOf(cacheKey, points, continent)
@@ -476,11 +509,16 @@ local function objectiveStop(questId, step, title, level, player, anchors, logOb
     if ns.Farming.IsMeasured() then
         kills = math.max(kills, work / ns.Farming.SECONDS_PER_KILL)
     end
+    local creatureLevel = creatureLevelOf(cacheKey, step.entries)
+    if creatureLevel then
+        work = work * ns.Xp.FightFactor(creatureLevel, level)
+    end
     local options = ns.Route.Options(clusters, anchors, work)
     return {
         kind = KIND_OBJECTIVE, point = options[1].point, work = options[1].work, options = options,
         -- Elites pay well but take far longer than the estimate, so they count for nothing.
-        gain = step.group and 0 or killXp(cacheKey, step.entries, kills, level),
+        gain = creatureLevel and not step.group and kills * ns.Xp.ForKill(creatureLevel, level)
+            * ns.Xp.KILL_FACTOR * ns.Xp.REST_FACTOR or 0, -- on top of the quest's own reward
         action = {
             -- The same key as FromQuestLog uses, so skipping and pinning mean the same step.
             key = KIND_OBJECTIVE .. ":" .. questId .. ":" .. index, kind = KIND_OBJECTIVE,
@@ -651,7 +689,8 @@ function Candidates.RouteQuests(playerState, pickupIds, player, options)
     for questId, entry in pairs(playerState.active) do
         if not entry.failed then
             known[questId] = true
-            if not add(logQuest(questId, ns.Database.Quest(questId), entry, level, player))
+            local record = ns.Database.Quest(questId)
+            if not isTooHard(entry, record, level) and not add(logQuest(questId, record, entry, level, player))
                 and not isExcluded(questId) then
                 unknown = unknown + 1
             end

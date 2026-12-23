@@ -91,7 +91,7 @@ local function draw()
         end
         --- A ring of dots around a place to farm.
         local function drawArea(x, y)
-            local reach = Trail.FARM_YARDS * perYard
+            local reach = ns.Area.FARM_YARDS * perYard
             local count = math.max(8, math.floor(2 * math.pi * reach / DOT_GAP))
             for index = 1, count do
                 local angle = index / count * 2 * math.pi - turn -- fixed to the ground while the map turns

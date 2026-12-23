@@ -1,7 +1,8 @@
 -- The direction arrow on screen: it turns to the next step, or along the way there: a walking route
 -- (Logic/WalkMaps.lua) or a learned path (Logic/Paths.lua). It is green when you face the right way
 -- and shades over yellow to red as you turn away. When there is nowhere to point (you are there, on
--- a flight, or meant to use the Hearthstone) an icon takes its place.
+-- a flight, or meant to use the Hearthstone) an icon takes its place. For a quest whose creatures are
+-- all over a camp, there is the whole camp (Logic/Area.lua): the arrow lets go and says what is left.
 --
 -- The arrow is a solid one seen a little from above. The game cannot turn such a thing, so
 -- Media/Arrow.tga holds it drawn at FRAMES directions, and the nearest one is shown.
@@ -28,6 +29,7 @@ local ON, OFF, AWAY = { 0.20, 0.95, 0.15 }, { 1, 0.85, 0.05 }, { 1, 0.15, 0.10 }
 local frame
 local target          -- ranked entry the arrow points to
 local aim             -- point to aim at now
+local lead            -- where to look next in an area that seems empty, nil otherwise
 local walkLeft        -- yards left along the walking route, nil when the arrow does not follow one
 local pathSearchedAt = -math.huge
 local elapsed = 0
@@ -109,6 +111,16 @@ local function setText(distance, info)
     frame.info:SetText(info or "")
 end
 
+--- The player is where the step is done: what is left to do there instead of a direction.
+local function showArea(action)
+    showIcon(action.kind)
+    if action.kind == "farm" then
+        setText(L.ARROW_FARM, action.toLevel and L.ARROW_FARM_LEVEL:format(action.toLevel))
+    else
+        setText(L.ARROW_AREA, action.detail)
+    end
+end
+
 --- Turns the arrow a bit further towards where it should be.
 local function swing(delta)
     local share = 1 - math.exp(-delta * Arrow.SWING)
@@ -152,6 +164,18 @@ local function update()
     end
 
     local now = GetTime()
+    if not corpse and not via then
+        local here, spot = ns.Area.Look(target, player, now)
+        if here and not spot then
+            aim, lead = nil, nil -- a new search when the player leaves
+            showArea(target.action)
+            return
+        end
+        if spot ~= lead then
+            aim, lead = nil, spot
+        end
+        point = spot or point
+    end
     if corpse then
         aim, walkLeft, pathSearchedAt = corpse, nil, -math.huge -- a ghost can go straight there
     elseif not aim or now - pathSearchedAt >= Arrow.PATH_SECONDS then
@@ -167,15 +191,9 @@ local function update()
     end
 
     local distance = Util.Distance(player.wx, player.wy, point.wx, point.wy)
-    local farming = target and target.action.kind == "farm" and not via and not corpse
-    if distance <= (farming and ns.Trail.FARM_YARDS or Arrow.ARRIVED_YARDS) then
+    if distance <= Arrow.ARRIVED_YARDS then
         showIcon(via and Theme.RideIcon(how) or target and target.action.kind or "done")
-        if farming then
-            local level = target.action.toLevel
-            setText(L.ARROW_FARM, level and L.ARROW_FARM_LEVEL:format(level))
-        else
-            setText(via and Steps.Travel(how) or L.ARROW_ARRIVED)
-        end
+        setText(via and Steps.Travel(how) or L.ARROW_ARRIVED)
         return
     end
 
@@ -195,6 +213,8 @@ local function update()
         info = L.ARROW_CORPSE
     elseif via then
         info = how.transport and L.ARROW_TO_TRANSPORT:format(L["TRANSPORT_" .. how.transport]) or L.ARROW_TO_FLIGHT
+    elseif lead then
+        info = L.ARROW_TO_MORE
     elseif walkLeft and ns.WalkMaps.Gap(point) then
         info = L.ARROW_GAP:format(math.floor(ns.WalkMaps.Gap(point) + 0.5))
     end

@@ -52,6 +52,16 @@ local function anyIn(list, set)
     return false
 end
 
+--- Whether a quest shows red for the player.
+---@param record table
+---@return boolean red
+---@return number fromLevel the player's level from which on it does not
+function Eligibility.IsRed(record, playerLevel)
+    local fromLevel = ns.Xp.EffectiveLevels(record.questLevel, record.requiredLevel, playerLevel)
+        - Eligibility.RED_LEVELS + 1
+    return playerLevel < fromLevel, fromLevel
+end
+
 local function nonZero(value)
     return value ~= nil and value ~= 0
 end

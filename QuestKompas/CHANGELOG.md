@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.8.1
+
+### Fixed in the route (1.8.1)
+- **A red quest in your log is no longer part of the route.** *Worth Its Weight in Gold* is level 36, and the route sent a level 30 there first. Red quests were only left out until you had taken them. Now they wait in the log too, and where you could do one, a line under the route says *Too hard until level 32*. Click it to go there anyway. What is done can be handed in at any level.
+- **What you can hand in where you stand comes first.** *Northfold Manor* was done and its quest giver 14 yards away, but it was stop 5, after a long trip that happened to end in the same place.
+- Flight paths Blizzard has taken out of use, such as *zzOLDRiverglades*, are ignored.
+- Creatures three levels above you and more take longer to kill in the time estimates.
+
+### Your flight paths, without a visit to a flight master (1.8.1)
+- **You no longer have to open a flight master's map first.** The game only shows which flight paths you have when you talk to a flight master, and no addon can open that map for you. So the route now starts from where your character has been: the areas you have explored and the places where you have done quests. After that it notices each new flight path by itself.
+- The first time you talk to a flight master, for any reason, the map settles it. If the route was wrong about a flight path, it is planned again while the map is still open.
+- When you stand next to a flight master and the route is not sure yet, a short stop says so. One is enough for the whole continent.
+- **In a new zone the route takes you past the flight master**, up to four minutes out of the way when it has three stops or more there.
+- `/qk status` says how many flight paths are known for sure and how many are assumed.
+
+### One stop for one place (1.8.1)
+- **Objectives of a quest in the same place are one stop.** *Northfold Manor* asks for Highwaymen and Mercenaries in one camp, and the route had them as two stops 20 yards apart. Now it is one, with a line for each count. It is done when the last of them is, and the arrow leads to the one that is still missing. Objectives of a quest that are far apart stay stops of their own.
+- When a quest in your log has something to do in the same place as the step, the step says so, for example *Also here: [33] Syndicate Assassins, 0/8 Syndicate Thief slain*. It is still a stop of its own, so you can skip or hide one without the other.
+- *Skip* on such a stop skips all of it.
+
+### The arrow lets go when you are there (1.8.1)
+- **Inside a camp the arrow no longer pulls you to its middle.** Where a quest's creatures or items are spread over an area, being anywhere among them is being there. The arrow then makes room for *Around here* and the counts that are still missing, the way to the middle is no longer drawn, and the window says *here* instead of a distance.
+- The area is where the creatures really are, so it has the shape of the camp. The area the game lights up on the minimap counts as well.
+- When nothing has come of it for a minute and a half, the arrow leads you to the nearest spot you have not been at: *to more of them*. It is quiet in a fight, and as soon as a count goes up.
+- One particular creature or object still has the arrow all the way. So has a mine or a cave until you are in it, when Shortest Path Forever knows the way.
+
 ## 1.8.0
 
 ### Quests right where you stand (1.8.0)

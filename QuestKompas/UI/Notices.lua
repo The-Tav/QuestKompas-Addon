@@ -177,7 +177,7 @@ function Notices.Nearby(entries)
     end
     for index, entry in ipairs(entries or {}) do
         local action = entry.action
-        notices[index] = { title = Steps.ColoredTitle(action), tooltipTitle = Steps.Title(action), icon = "pickup",
+        notices[index] = { title = Steps.ColoredTitle(action), tooltipTitle = Steps.Title(action), icon = action.kind,
             second = entry.reason, closable = true,
             tooltip = { Steps.Sentence(entry, entry.point.uiMapId), entry.reason, (Steps.Xp(action)) },
             onClick = function() ns.Planner.Pin(entry.key) end,
