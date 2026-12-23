@@ -97,6 +97,42 @@ function Util.Count(t)
     return n
 end
 
+--- Puts a key in a binary heap, a list of { cost, key } that gives the cheapest one back first.
+function Util.HeapPush(heap, cost, key)
+    local i = #heap + 1
+    heap[i] = { cost, key }
+    while i > 1 do
+        local parent = floor(i / 2)
+        if heap[parent][1] <= heap[i][1] then
+            break
+        end
+        heap[parent], heap[i] = heap[i], heap[parent]
+        i = parent
+    end
+end
+
+--- Takes the cheapest key out of a heap that is not empty.
+---@return number cost, any key
+function Util.HeapPop(heap)
+    local top = heap[1]
+    local last = table.remove(heap)
+    if #heap > 0 then
+        heap[1] = last
+        local i = 1
+        while true do
+            local left, right, smallest = i * 2, i * 2 + 1, i
+            if heap[left] and heap[left][1] < heap[smallest][1] then smallest = left end
+            if heap[right] and heap[right][1] < heap[smallest][1] then smallest = right end
+            if smallest == i then
+                break
+            end
+            heap[i], heap[smallest] = heap[smallest], heap[i]
+            i = smallest
+        end
+    end
+    return top[1], top[2]
+end
+
 function Util.Print(message)
     print("|cff4fc3f7QuestKompas|r: " .. tostring(message))
 end

@@ -22,7 +22,6 @@ local metrics = Theme.metrics
 
 local MAX_ROWS = 8
 local COMBAT_ALPHA = 0.35
-local DONE_YARDS = 30    -- a flight master this close to the player was talked to, not passed over
 
 local frame
 local lastView
@@ -100,6 +99,14 @@ local function addThemes(menu)
     end
 end
 
+--- What QuestKompas does by itself at quest givers and merchants.
+local function addAutomatic(menu)
+    local automatic = menu:CreateButton(L.MENU_AUTOMATIC)
+    for _, spec in ipairs(ns.Commands.AUTOMATIC) do
+        automatic:CreateCheckbox(spec.label, isSetting(spec.key), toggleSetting(spec.key))
+    end
+end
+
 local function addStep(menu)
     if not (lastView and lastView.ranked[1]) then
         return
@@ -129,6 +136,7 @@ function MainFrame.OpenMenu(owner)
         root:CreateCheckbox(L.MENU_COMPACT, isSetting("compact"), toggleSetting("compact"))
         root:CreateCheckbox(L.MENU_LOCK, isSetting("locked"), toggleSetting("locked"))
         root:CreateDivider()
+        addAutomatic(root)
         addThemes(root)
         root:CreateButton(L.MENU_DIARY, function() ns.DiaryFrame.Toggle() end)
         root:CreateButton(L.MENU_RESET, function() ns.Commands.Handle("reset") end)
@@ -475,10 +483,7 @@ local function wasDone()
     elseif action.key:find("^town:") then
         return ns.Town.IsDone(action.kind)
     elseif action.kind == "flightpath" then
-        local player = ns.Zones.GetPlayerPosition()
-        return player ~= nil and player.continent == lastTop.point.continent
-            and not ns.Settings.IsSkipped(action.key) and not ns.Settings.IsHidden(action.key)
-            and Util.Distance(player.wx, player.wy, lastTop.point.wx, lastTop.point.wy) <= DONE_YARDS
+        return ns.FlightPoints.Has(tonumber(action.key:match("%d+$"))) == true
     elseif state.completed[action.questId] then
         return true
     elseif action.kind == "pickup" then
@@ -501,13 +506,6 @@ local function celebrate(top)
     lastTop = top and { action = top.action, point = top.point, level = ns.PlayerState.state.level } or nil
 end
 
---- The name of a step in the colour of its level, and what kind of quest it is behind it.
-local function titleOf(action)
-    local tag = Steps.Tag(action)
-    local title = Theme.Say(Theme.QuestColor(Steps.Level(action)), Steps.Title(action))
-    return tag and title .. " " .. Theme.Say("textMuted", tag) or title
-end
-
 local function renderStep(view)
     local step = frame.step
     local top = view.ranked[1]
@@ -523,7 +521,7 @@ local function renderStep(view)
     local action = top.action
     Theme.SetIcon(step.icon, action.kind)
     step.distance:SetText(Steps.Distance(top))
-    step.title:SetText(titleOf(action))
+    step.title:SetText(Steps.ColoredTitle(action))
     step.sentence:SetText(Steps.Sentence(top, playerMapId()))
     local notes = {}
     local function note(text)
@@ -533,6 +531,7 @@ local function renderStep(view)
     end
     note(top.flight and Steps.Travel(top.flight))
     note(Steps.Notes(action, Theme.Say))
+    note(ns.Tips.For(action))
     note(companionText(view.companions))
     note(levelUpAt == 1 and action.kind == "turnin" and L.LEVEL_UP_HERE:format(ns.PlayerState.state.level + 1))
     note(view.pinnedKey == action.key and L.PINNED)
@@ -611,7 +610,7 @@ local function renderRows(view)
         local onRoute = view.route ~= nil and entry.order ~= nil
         row.entry = entry
         Theme.SetIcon(row.icon, action.kind)
-        row.title:SetText(titleOf(action))
+        row.title:SetText(Steps.ColoredTitle(action))
         row.distance:SetText(action.needLevel and L.NEEDS_LEVEL:format(action.needLevel) or legText(entry, onRoute))
         layoutRow(row, onRoute and entry.order or nil,
             onRoute and levelUpAt == index and ns.PlayerState.state.level + 1 or nil)
@@ -652,7 +651,7 @@ end
 
 local function renderNotices(view)
     frame.town:Fill(ns.Notices.Town(view.town))
-    local notices = {}
+    local notices = ns.Notices.Nearby(view.nearby)
     notices[#notices + 1] = ns.Notices.Dungeon(view.dungeon)
     notices[#notices + 1] = ns.Notices.Party(view.group)
     frame.notices:Fill(notices)

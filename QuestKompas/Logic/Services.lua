@@ -1,5 +1,6 @@
--- Where the useful NPCs stand: innkeepers, class trainers, vendors and those who repair. Read once
--- from QuestieDB (NPC flags and titles), spread over frames, for ns.Hearth and ns.Town.
+-- Where the useful NPCs stand: innkeepers, class trainers, flight masters, vendors and those who
+-- repair. Read once from QuestieDB (NPC flags and titles), spread over frames, for ns.Hearth, ns.Town
+-- and ns.FlightPoints.
 
 local _, ns = ...
 local Services = ns.NewModule("Services")
@@ -60,7 +61,8 @@ function Services.IsReady()
 end
 
 --- The nearest NPC of a service on the same continent.
----@param service string "innkeeper", "trainer", "repair", "vendor", "food", "drink", "arrows" or "shots"
+---@param service string "innkeeper", "trainer", "flightmaster", "repair", "vendor", "food", "drink",
+---        "arrows" or "shots"
 ---@param from table { continent, wx, wy }
 ---@return table? place { npcId, point }, number? yards
 function Services.Nearest(service, from)

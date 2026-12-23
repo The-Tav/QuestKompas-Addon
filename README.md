@@ -28,16 +28,18 @@ What is new in each version is under [Releases](https://github.com/The-Tav/Quest
 
 To update, delete the old `QuestKompas` folder and unzip the new one. Your settings are kept.
 
-## Known problems in 1.7.1
+## Known problems in 1.8.0
 
-- **The route can lead straight through mountains.** Use your own eyes when the arrow points at a cliff. A fix is on the way.
-- **Two arrows on the screen** when Shortest Path Forever is installed, because both addons show one. Type `/qk waypoint` to turn off the waypoint that starts the second arrow. A fix is on the way.
+- **A few steep stretches are left in hilly zones.** Use your own eyes when the arrow points at a cliff. When you get stuck, it finds another way after some seconds.
 - Data for the new Forever zones is not complete, so some quests lack a place. Use the **Hide** button on a quest you want to be rid of.
 
 ## Good to know
 
+- **Open the map at a flight master once on each continent.** The game does not tell addons which flight paths you have, so until then the route plans on foot.
 - `/qk options` opens the options, where you can also pick one of five looks.
 - `/qk why <quest id>` explains why a quest is or is not suggested.
+- `/qk auto` lists four things it can do for you: repair, sell grey items, accept quests and turn them in. All are off until you turn them on.
+- When somebody in your guild or party has a newer version, a line in the chat tells you. Only the version number is sent for this, and you can turn it off in the options.
 - **In a party with others who have QuestKompas, you all follow one shared route.** This has not been tried between real players yet, so please test it. The addon sends your quest log and progress to your party for this, and to nobody else. You can turn it off in the options.
 
 Every feature and command is described in [the full guide](QuestKompas/README.md).

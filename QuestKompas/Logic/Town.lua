@@ -165,7 +165,7 @@ local function readBags()
         for slot = 1, slots do
             local info = container.GetContainerItemInfo(bag, slot)
             if info and info.itemID then
-                if info.quality == 0 and not info.hasNoValue then
+                if ns.Merchant.IsJunk(info) then
                     local price = item and item.GetItemInfo and select(11, item.GetItemInfo(info.itemID)) or 0
                     bags.junk, bags.value = bags.junk + 1, bags.value + price * (info.stackCount or 1)
                 end

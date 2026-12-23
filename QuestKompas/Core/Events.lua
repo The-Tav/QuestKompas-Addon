@@ -25,7 +25,9 @@ handlers.ADDON_LOADED = function(loadedName)
     ns.Hearth.Initialize(ns.Settings.CharacterTable("hearth"))
     ns.Diary.Initialize(ns.Settings.CharacterTable("diary"))
     ns.Town.Initialize(ns.Settings.CharacterTable("town"))
+    ns.Waypoint.Initialize(ns.Settings.CharacterTable("waypoint"))
     ns.Dungeons.Initialize(ns.Settings.Get("dungeonRuns"), ns.Settings.CharacterTable("dungeon"))
+    ns.FlightPoints.Initialize(ns.Settings.CharacterTable("flights"))
     ns.Options.Register()
 end
 
@@ -69,6 +71,8 @@ local function onSettingChanged(key, value)
     elseif key == "routeMode" or key == "farming" then
         Planner.MarkRouteDirty()
         Planner.Tick()
+    elseif key == "nearby" then
+        Planner.Tick()
     elseif key == "classQuests" then
         Planner.MarkAllDirty()
     elseif key == "groupRoute" then
@@ -80,6 +84,8 @@ local function onSettingChanged(key, value)
         Planner.Tick()
     elseif key == "compact" or key == "alternatives" or key == "locked" or key == "showPace" then
         ns.MainFrame.Refresh()
+    elseif key == "questItems" then
+        ns.BagMarks.Refresh()
     end
 end
 
@@ -89,11 +95,12 @@ local function isAway()
     return not (issecretvalue and issecretvalue(away)) and away == true
 end
 
-local function tickDiary()
+local function everySecond()
     local state = ns.PlayerState.state
     if state.level < state.maxLevel then
         ns.Diary.Tick(GetTime(), time(), isAway())
     end
+    ns.Updates.Tick(GetTime())
 end
 
 --- The XP bar moved, within a level or into the next one. The level-up event can come before or
@@ -131,6 +138,7 @@ handlers.PLAYER_LOGIN = function()
     Planner.OnUpdate(function(view)
         ns.Trail.Update(view)
         ns.MainFrame.Render(view)
+        ns.Waypoint.Tidy(view.ranked, GetTime())
         ns.Waypoint.Update(view.ranked[1])
         ns.Arrow.SetTarget(view.ranked[1])
     end)
@@ -144,6 +152,7 @@ handlers.PLAYER_LOGIN = function()
                     ns.Candidates.InvalidateCache()
                     ns.Farming.InvalidateCache()
                     ns.Dungeons.InvalidateCache()
+                    ns.QuestItems.Scan()
                     Planner.MarkAllDirty()
                 end)
             end
@@ -156,10 +165,12 @@ handlers.PLAYER_LOGIN = function()
         end)
     end
     ns.Services.Scan(state.faction, state.classToken)
+    ns.BagMarks.Initialize()
+    ns.QuestItems.Scan()
     ns.Group.Roster()
     Planner.MarkAllDirty()
     Planner.Start()
-    C_Timer.NewTicker(1, tickDiary)
+    C_Timer.NewTicker(1, everySecond)
     redress() -- now that the window has its scale
 end
 
@@ -180,6 +191,7 @@ handlers.QUEST_LOG_UPDATE = function()
     local changed = ns.PlayerState.RefreshQuestLog()
     ns.Learning.SampleQuestLog(ns.PlayerState.state.active, GetTime())
     ns.Group.LogChanged()
+    ns.QuestItems.LogChanged()
     Planner.MarkQuestLogDirty()
     if changed then
         ns.Dungeons.MarkDirty()
@@ -192,8 +204,15 @@ local function requestOffers()
     ns.Offers.Request(C_Map.GetBestMapForUnit("player"))
 end
 
+local function heardOffers(changed)
+    if changed then
+        Planner.RebuildPickups()
+    end
+end
+
 handlers.QUEST_ACCEPTED = function()
     ns.PlayerState.RefreshQuestLog()
+    ns.QuestItems.MarkDirty()
     ns.Group.LogChanged()
     Planner.MarkAllDirty()
 end
@@ -202,6 +221,7 @@ handlers.QUEST_TURNED_IN = function(questId, xpReward)
     if questId then
         ns.PlayerState.MarkCompleted(questId)
     end
+    ns.QuestItems.MarkDirty()
     ns.Learning.TurnedIn(GetTime())
     ns.Diary.QuestDone(xpReward)
     ns.Dungeons.Earned(-(xpReward or 0))
@@ -212,6 +232,7 @@ end
 
 handlers.QUEST_REMOVED = function()
     ns.PlayerState.RefreshQuestLog()
+    ns.QuestItems.MarkDirty()
     ns.Group.LogChanged()
     Planner.MarkAllDirty()
 end
@@ -223,6 +244,7 @@ handlers.PLAYER_LEVEL_UP = function(newLevel)
         ns.PlayerState.state.level = newLevel -- UnitLevel can lag one event behind
     end
     ns.Town.MarkDirty()
+    ns.QuestItems.MarkDirty()
     requestOffers()
     Planner.MarkAllDirty()
 end
@@ -251,13 +273,36 @@ handlers.TRAINER_CLOSED = function()
     ns.Town.TrainerClosed()
 end
 
+-- Talking to someone: a list with quests in it, or one quest. What they offer is noted before
+-- anything is done with it, for a quest may be taken right away.
+handlers.GOSSIP_SHOW = function()
+    heardOffers(ns.Offers.HearGossip())
+    ns.QuestDialog.Gossip()
+end
+handlers.QUEST_GREETING = function()
+    heardOffers(ns.Offers.HearGreeting())
+    ns.QuestDialog.Greeting()
+end
+handlers.QUEST_DETAIL = function(startItemId)
+    heardOffers(ns.Offers.HearQuest(startItemId))
+    ns.QuestDialog.Offered(startItemId)
+end
+handlers.QUEST_PROGRESS = function() ns.QuestDialog.Progress() end
+handlers.QUEST_COMPLETE = function() ns.QuestDialog.Rewards() end
+
+handlers.MERCHANT_SHOW = function() ns.Merchant.Opened() end
+handlers.MERCHANT_UPDATE = function() ns.Merchant.Updated() end
+handlers.MERCHANT_CLOSED = function() ns.Merchant.Closed() end
+
 handlers.GROUP_ROSTER_UPDATE = function()
     ns.Group.Roster()
+    ns.Updates.Roster(GetTime())
 end
 handlers.PARTY_LEADER_CHANGED = handlers.GROUP_ROSTER_UPDATE
 
 handlers.CHAT_MSG_ADDON = function(prefix, text, channel, sender)
     ns.Group.Receive(prefix, text, channel, sender, GetTime())
+    ns.Updates.Receive(prefix, text, channel, GetTime())
 end
 
 handlers.PLAYER_ENTERING_WORLD = function()
@@ -267,9 +312,15 @@ handlers.PLAYER_ENTERING_WORLD = function()
     requestOffers()
 end
 handlers.ZONE_CHANGED_NEW_AREA = handlers.PLAYER_ENTERING_WORLD
-handlers.PLAYER_ENTERING_WORLD = function()
+handlers.PLAYER_ENTERING_WORLD = function(isInitialLogin, isReloadingUi)
     handlers.ZONE_CHANGED_NEW_AREA()
     ns.Dungeons.WorldEntered(time())
+    if isInitialLogin and ns.Settings.Get("loginMessage") then -- not after /reload or a loading screen
+        ns.Commands.Greet()
+    end
+    if isInitialLogin or isReloadingUi then
+        ns.Updates.Start(isInitialLogin, GetTime())
+    end
 end
 
 --- The game's quest offers for a map arrived (or must be asked for again).
@@ -289,15 +340,41 @@ end
 handlers.PLAYER_REGEN_ENABLED = function()
     ns.MainFrame.SetCombat(false)
     ns.Arrow.SetCombat(false)
+    ns.WalkMaps.CombatEnded()
     ns.LevelUp.CombatEnded()
 end
 
--- A newly learned flight point can change the best route.
+-- A newly learned flight point can change the best route. The game also says that points changed
+-- when it means nothing, on a loading screen for example, so they are only read from an open map.
+local flightMapOpen = false
+
+local function readFlightMap()
+    if flightMapOpen and ns.FlightPoints.Read() then
+        Planner.MarkRouteDirty()
+        Planner.Tick()
+    end
+end
+
+handlers.TAXIMAP_OPENED = function()
+    flightMapOpen = true
+    readFlightMap()
+end
+
+handlers.TAXI_NODE_STATUS_CHANGED = readFlightMap
+
 handlers.TAXIMAP_CLOSED = function()
-    ns.Zones.InvalidateFlightNodes()
+    flightMapOpen = false
+    ns.FlightPoints.Invalidate() -- Shortest Path Forever read the map too
     Planner.MarkRouteDirty()
 end
-handlers.TAXI_NODE_STATUS_CHANGED = handlers.TAXIMAP_CLOSED
+
+--- "New flight path discovered!"
+handlers.UI_INFO_MESSAGE = function(_, message)
+    if ERR_NEWTAXIPATH and message == ERR_NEWTAXIPATH and ns.FlightPoints.Learned(ns.Zones.GetPlayerPosition()) then
+        Planner.MarkRouteDirty()
+        Planner.Tick()
+    end
+end
 
 -- A failing handler is still reported through the client's error handler, and the first
 -- one is kept so /qk can say why the window is missing (script errors are hidden by default).

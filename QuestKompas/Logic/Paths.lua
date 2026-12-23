@@ -30,6 +30,8 @@ Paths.MAX_GAP = 3              -- seconds between two samples
 Paths.MAX_CELLS = 120000       -- per account, to keep the SavedVariables file small (about 3 MB)
 Paths.MAX_EXPANSIONS = 6000    -- A* work limit per search
 Paths.LOOKAHEAD = 18           -- yards; the arrow aims at the first path point at least this far
+Paths.CORNER_YARDS = 3         -- ... unless the way bends further than this off the line to it
+Paths.CORNER_REACHED = 6       -- a corner this close is reached: aim past it
 Paths.DIRECT_YARDS = 25        -- closer than this, just go straight
 Paths.SEARCH_SECONDS = 30      -- a found way is searched again after this long ...
 Paths.STRAY_YARDS = 25         -- ... or when the player is this far off it
@@ -214,40 +216,6 @@ local function cellsNear(cells, wx, wy, radius)
     return found
 end
 
--- A small binary heap of { cost, key }.
-local function push(heap, cost, key)
-    local i = #heap + 1
-    heap[i] = { cost, key }
-    while i > 1 do
-        local parent = math.floor(i / 2)
-        if heap[parent][1] <= heap[i][1] then
-            break
-        end
-        heap[parent], heap[i] = heap[i], heap[parent]
-        i = parent
-    end
-end
-
-local function pop(heap)
-    local top = heap[1]
-    local lastItem = table.remove(heap)
-    if #heap > 0 then
-        heap[1] = lastItem
-        local i = 1
-        while true do
-            local left, right, smallest = i * 2, i * 2 + 1, i
-            if heap[left] and heap[left][1] < heap[smallest][1] then smallest = left end
-            if heap[right] and heap[right][1] < heap[smallest][1] then smallest = right end
-            if smallest == i then
-                break
-            end
-            heap[i], heap[smallest] = heap[smallest], heap[i]
-            i = smallest
-        end
-    end
-    return top
-end
-
 local START, GOAL = "start", "goal"
 
 --- The way from `from` to `to`: a list of points ({ wx, wy }) along learned paths, ending at
@@ -279,14 +247,13 @@ function Paths.Find(from, to)
     for key, distance in pairs(entries) do
         local cost = distance * factor
         best[key], cameFrom[key] = cost, START
-        push(heap, cost + heuristic(key), key)
+        Util.HeapPush(heap, cost + heuristic(key), key)
     end
-    push(heap, best[GOAL], GOAL)
+    Util.HeapPush(heap, best[GOAL], GOAL)
 
     local expansions, closed = 0, {}
     while #heap > 0 and expansions < Paths.MAX_EXPANSIONS do
-        local item = pop(heap)
-        local key = item[2]
+        local _, key = Util.HeapPop(heap)
         if key == GOAL then
             break
         end
@@ -299,7 +266,7 @@ function Paths.Find(from, to)
                 local toGoal = cost + exitDistance * factor
                 if toGoal < best[GOAL] then
                     best[GOAL], cameFrom[GOAL] = toGoal, key
-                    push(heap, toGoal, GOAL)
+                    Util.HeapPush(heap, toGoal, GOAL)
                 end
             end
             local mask = cells[key]
@@ -310,7 +277,7 @@ function Paths.Find(from, to)
                         local candidate = cost + STEP_YARDS[n] * size
                         if not best[neighbor] or candidate < best[neighbor] then
                             best[neighbor], cameFrom[neighbor] = candidate, key
-                            push(heap, candidate + heuristic(neighbor), neighbor)
+                            Util.HeapPush(heap, candidate + heuristic(neighbor), neighbor)
                         end
                     end
                     mask = mask - 1
@@ -348,6 +315,42 @@ function Paths.Nearest(points, first, from)
         end
     end
     return nearest, nearestDistance
+end
+
+--- Whether the way from one point to another stays close to the straight line between them.
+local function straight(points, from, to)
+    local a, b = points[from], points[to]
+    local dx, dy = b.wx - a.wx, b.wy - a.wy
+    local length = sqrt(dx * dx + dy * dy)
+    for index = from + 1, to - 1 do
+        local x, y = points[index].wx - a.wx, points[index].wy - a.wy
+        local off = length > 0 and math.abs(x * dy - y * dx) / length or sqrt(x * x + y * y)
+        if off > Paths.CORNER_YARDS then
+            return false
+        end
+    end
+    return true
+end
+
+--- The point of a way to aim at now: LOOKAHEAD yards off, or the corner before that. Aiming past a
+--- corner would lead the player off a narrow way, into the wall or the slope beside it.
+---@param index number of the point nearest to the player
+---@return table? point nil when the end of the way is closer than that
+function Paths.Aim(points, index, player)
+    local aim
+    for i = index, #points do
+        local point = points[i]
+        local distance = Util.Distance(player.wx, player.wy, point.wx, point.wy)
+        if aim and not straight(points, index, i) then
+            return aim
+        end
+        if distance >= Paths.LOOKAHEAD then
+            return point
+        end
+        if distance >= Paths.CORNER_REACHED then
+            aim = point
+        end
+    end
 end
 
 --- The way to `to`, from the last search when it still fits: same target, not too old, and the
@@ -397,11 +400,9 @@ function Paths.NextPoint(from, to, now)
     if not found then
         return to, false
     end
-    for index = found.index, #found.points do
-        local point = found.points[index]
-        if Util.Distance(from.wx, from.wy, point.wx, point.wy) >= Paths.LOOKAHEAD then
-            return { continent = to.continent, wx = point.wx, wy = point.wy }, true
-        end
+    local point = Paths.Aim(found.points, found.index, from)
+    if point then
+        return { continent = to.continent, wx = point.wx, wy = point.wy }, true
     end
     return to, false
 end

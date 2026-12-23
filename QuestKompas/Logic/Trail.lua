@@ -114,7 +114,7 @@ end
 --- Forgets every answer, e.g. when the player turns a source of ways on or off.
 function Trail.Reset()
     if pending and pending.cancel then
-        pcall(pending.cancel)
+        pending.cancel()
     end
     pending, answers, answerCount = nil, {}, 0
     retryAt, polledAt, built = -math.huge, -math.huge, false
@@ -138,32 +138,25 @@ local function learnedWay(piece)
 end
 
 --- Asks Shortest Path Forever for one piece. The answer comes a few frames later.
----@return boolean asked
 local function askFor(piece, now)
-    local from, to = ns.WalkMaps.PlaceOf(piece.from), ns.WalkMaps.PlaceOf(piece.to)
-    if not from or not to then
+    local from = ns.WalkMaps.PlaceOf(piece.from)
+    if not from then
         remember(piece.key, learnedWay(piece), now)
-        return true
+        return
     end
     local request = { key = piece.key, at = now }
     pending = request
-    local ok, cancel = pcall(function()
-        return ns.WalkMaps.Api().WalkPath(Trail.OWNER, from, to, function(path)
-            if pending ~= request then
-                return
-            end
-            pending = nil
-            local bends = path and type(path.waypoints) == "table" and ns.WalkMaps.Bends(path.waypoints, piece.to)
+    request.cancel = ns.WalkMaps.Ask(Trail.OWNER, from, piece.to, function(bends, _, refused)
+        if pending ~= request then
+            return
+        end
+        pending = nil
+        if refused then
+            retryAt = GetTime() + Trail.RETRY_SECONDS
+        else
             remember(piece.key, bends or learnedWay(piece), GetTime())
-        end)
+        end
     end)
-    if ok and cancel then
-        request.cancel = cancel
-    elseif pending == request then
-        pending, retryAt = nil, now + Trail.RETRY_SECONDS
-        return false
-    end
-    return true
 end
 
 --- Works out the next piece that has no answer yet.
@@ -175,8 +168,8 @@ local function poll(now)
         remember(pending.key, nil, now)
         pending = nil
     end
-    if now < retryAt then
-        return
+    if now < retryAt or ns.WalkMaps.Busy() then
+        return -- the way to walk now comes first
     end
     for _, piece in ipairs(pieces) do
         local answer = answers[piece.key]
@@ -194,9 +187,11 @@ end
 
 --- The way from the player to the first place: the one the arrow follows too.
 local function refreshLive(piece, player, now)
-    if piece.area and Util.Distance(player.wx, player.wy, piece.to.wx, piece.to.wy) <= Trail.FARM_YARDS then
+    local there = piece.area
+        and Util.Distance(player.wx, player.wy, piece.to.wx, piece.to.wy) <= Trail.FARM_YARDS
+    if there or ns.WalkMaps.Leading() then -- in the other case that addon draws the way it leads
         if not piece.points or #piece.points > 0 then
-            piece.points, piece.known, liveFrom = {}, false, nil -- there already: no way to walk
+            piece.points, piece.known, liveFrom = {}, false, nil
             liveVersion = liveVersion + 1
         end
         return
@@ -206,7 +201,9 @@ local function refreshLive(piece, player, now)
         ns.WalkMaps.NextPoint(player, piece.to, now)
         points, index = ns.WalkMaps.Ahead(piece.to)
     end
-    if not points and ns.Settings.Get("learnPaths") then
+    -- While the shortest way is being worked out nothing is drawn as if it were known: a path walked
+    -- before may be a long way round.
+    if not points and ns.Settings.Get("learnPaths") and not ns.WalkMaps.Searching(piece.to) then
         points, index = ns.Paths.Ahead(player, piece.to, now)
     end
     local moved = not liveFrom or Util.Distance(liveFrom.wx, liveFrom.wy, player.wx, player.wy) >= 1

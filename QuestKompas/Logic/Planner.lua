@@ -24,7 +24,9 @@ Planner.FLIGHTPATH_LATER = 240  -- ... when it is in the zone the player is head
 
 local logActions, pickupActions, eligibleIds = {}, {}, {}
 local nextLevelIds = {} -- quests the player can take one level from now (for the route only)
+local hardIds = {} -- quests on offer that show red in the game: not worth taking yet
 local extraOffers = {} -- the game's own offers that the scan did not find (see Data/Offers.lua)
+local hardOffers = {} -- ... and those of them that are red
 local unknownCount = 0
 local logDirty, pickupsDirty = true, true
 local routePlan, routeDirty, routePlannedAt = nil, true, 0
@@ -81,7 +83,8 @@ function Planner.MarkRouteDirty()
 end
 
 --- Cheap checks first: most of the database is the wrong level and never needs a full record.
---- Returns true for quests of this level, and "next" for quests that need exactly one more.
+--- Returns true for quests of this level, "next" for quests that need exactly one more, and "hard"
+--- for quests that are on offer but red.
 local function levelPlausible(questId, level, trivialRange)
     local requiredLevel = ns.Database.QuestRequiredLevel(questId) or 0
     if requiredLevel > level + 1 then
@@ -98,7 +101,7 @@ local function levelPlausible(questId, level, trivialRange)
         -- Grey: only the player's own class quests are still worth a closer look.
         return questLevel >= level - trivialRange - ns.Eligibility.CLASS_LEVELS and ns.Candidates.IsClassQuest(questId)
     end
-    return questLevel < level + ns.Eligibility.RED_LEVELS
+    return questLevel < level + ns.Eligibility.RED_LEVELS or "hard"
 end
 
 local function hasGiver(record)
@@ -110,7 +113,7 @@ local function scanPickups()
     local state = ns.PlayerState.state
     local ctx = ns.PlayerState.EligibilityContext()
     local nextCtx = setmetatable({ level = state.level + 1 }, { __index = ctx })
-    local found, nextFound = {}, {}
+    local found, nextFound, hard = {}, {}, {}
     local ids = ns.Database.AllQuestIds()
     local deadline = debugprofilestop() + Planner.SCAN_BUDGET_MS
     local atMax = state.level >= (state.maxLevel or 60)
@@ -122,6 +125,14 @@ local function scanPickups()
             local record = ns.Database.Quest(questId)
             if record and hasGiver(record) and ns.Eligibility.Check(record, nextCtx) then
                 nextFound[#nextFound + 1] = questId
+            end
+        elseif plausible == "hard" then
+            -- Everything but the level: as it will be when the quest is no longer red.
+            local record = ns.Database.Quest(questId)
+            local later = setmetatable({ level = (ns.Database.QuestLevel(questId) or 0)
+                - ns.Eligibility.RED_LEVELS + 1 }, { __index = ctx })
+            if record and hasGiver(record) and ns.Eligibility.Check(record, later) then
+                hard[#hard + 1] = questId
             end
         elseif plausible == true then
             local record = ns.Database.Quest(questId)
@@ -139,7 +150,7 @@ local function scanPickups()
             deadline = debugprofilestop() + Planner.SCAN_BUDGET_MS
         end
     end
-    return found, nextFound
+    return found, nextFound, hard
 end
 
 local function stepScan()
@@ -147,7 +158,7 @@ local function stepScan()
         scanFrame:SetScript("OnUpdate", nil)
         return
     end
-    local ok, result, nextResult = coroutine.resume(scanRoutine)
+    local ok, result, nextResult, hardResult = coroutine.resume(scanRoutine)
     if not ok then
         ns.Util.Print(L.ERROR_SCAN:format(tostring(result)))
         scanRoutine = nil
@@ -155,6 +166,7 @@ local function stepScan()
         scanRoutine = nil
         eligibleIds = result or {}
         nextLevelIds = nextResult or {}
+        hardIds = hardResult or {}
         ns.Group.SetOffers(eligibleIds)
         ns.Dungeons.MarkDirty()
         Planner.RebuildPickups()
@@ -172,8 +184,26 @@ function Planner.RebuildPickups()
     for _, questId in ipairs(eligibleIds) do
         scanned[questId] = true
     end
+    hardOffers = {}
+    for _, questId in ipairs(hardIds) do
+        scanned[questId] = true
+        hardOffers[#hardOffers + 1] = { questId = questId }
+    end
     local state = ns.PlayerState.state
-    extraOffers = ns.Candidates.ExtraOffers(ns.Offers.All(), scanned, state, ns.Settings.IsHidden)
+    extraOffers = {}
+    for _, offer in ipairs(ns.Candidates.ExtraOffers(ns.Offers.All(), scanned, state, ns.Settings.IsHidden)) do
+        -- The game knows best what it offers, but not what is worth taking.
+        local record = ns.Database.Quest(offer.questId)
+        local ok, reasonKey = true, nil
+        if record then
+            ok, reasonKey = ns.Eligibility.Check(record, ns.PlayerState.EligibilityContext())
+        end
+        if not ok and reasonKey == "REASON_TOO_HARD" then
+            hardOffers[#hardOffers + 1] = offer
+        elseif ok or reasonKey ~= "REASON_TRIVIAL" then
+            extraOffers[#extraOffers + 1] = offer
+        end
+    end
     pickupActions = ns.Candidates.FromPickups(eligibleIds, state, extraOffers)
     routeDirty = true
 end
@@ -224,6 +254,9 @@ function Planner.Tick()
     ns.Town.Update(player, GetTime())
     view.town, view.dungeon, view.group = ns.Town.List(), nil, ns.Group.Info(player)
     local walked = ns.Movement.Sample(player, GetTime())
+    if ns.Movement.Stuck() and ns.Settings.Get("walkMaps") and ns.WalkMaps.Stuck(player) then
+        ns.Util.Print(L.WAY_ROUND)
+    end
     ns.Learning.SamplePosition(player, GetTime(), onTaxi, walked)
     ns.Hearth.Sample(player, GetTime())
     if ns.Settings.Get("learnPaths") then
@@ -235,7 +268,7 @@ function Planner.Tick()
     wasOnTaxi = onTaxi
     if not player then
         ranked, status = {}, L.STATUS_NO_POSITION
-        view.route, view.nextZone, view.hearthAdvice = nil, nil, nil
+        view.route, view.nearby, view.nextZone, view.hearthAdvice = nil, nil, nil, nil
         ns.Diary.SetPlan(nil)
         notify()
         return
@@ -260,14 +293,17 @@ function Planner.Tick()
         view.dungeon = ns.Dungeons.Tip()
     end
     if pinnedKey and not ns.Scoring.MoveToFront(ranked, pinnedKey) then
-        -- Not a step of the route: something from the town checklist or a dungeon's entrance.
+        -- Not a step of the route: something from the town checklist, a dungeon's entrance or a quest
+        -- here that the route leaves out.
         local extra = ns.Town.Entry(pinnedKey, player) or ns.Dungeons.Entry(pinnedKey, player)
+            or ns.Nearby.Entry(pinnedKey, player)
         if extra then
             table.insert(ranked, 1, extra)
         else
             pinnedKey = nil -- done, or no longer possible
         end
     end
+    view.nearby = ns.Settings.Get("routeMode") and ns.Nearby.List(player, ranked) or nil
     if not pinnedKey and not view.route then
         applyHysteresis(ranked)
     end
@@ -349,7 +385,7 @@ end
 ---@return number? continentMap
 function Planner.TravelFrom(player)
     local continentMap = ns.Zones.ContinentMap(player.uiMapId)
-    local nodes = continentMap and ns.Zones.FlightNodes(continentMap, ns.PlayerState.state.faction) or {}
+    local nodes = continentMap and ns.FlightPoints.Known(continentMap, ns.PlayerState.state.faction) or {}
     return ns.Travel.New(nodes, ns.Route.RUN_SPEED, ns.Travel.FLY_SPEED,
         ns.Hearth.TravelOption(player, GetTime()), Planner.TransportEdges()), continentMap
 end
@@ -395,7 +431,7 @@ local function buildRoute(player)
     if ns.QuestPins.Refresh(ns.Candidates.Unplaced(ns.PlayerState.state), player.uiMapId, yield) then
         logDirty = true -- the list of single steps can place them too
     end
-    local quests = ns.Candidates.RouteQuests(state, eligibleIds, player, {
+    local quests, _, left = ns.Candidates.RouteQuests(state, eligibleIds, player, {
         isExcluded = isExcluded,
         allowNew = not ns.PlayerState.IsQuestLogFull(),
         eligibility = ns.PlayerState.EligibilityContext(),
@@ -416,9 +452,12 @@ local function buildRoute(player)
                 or L.FARM_AWHILE:format(minutes)
         end
     end
-    local errands = Planner.FlightPathErrands(player, continentMap)
-    for _, errand in ipairs(ns.Dungeons.Errands()) do
-        errands[#errands + 1] = errand
+    plan = ns.Route.PickUpHere(player, plan, ns.Nearby.YARDS, ns.Nearby.Room(plan), { travel = travel })
+    local errands = ns.Nearby.Judge(player, plan, { quests = quests, left = left, hard = hardOffers }, travel)
+    for _, more in ipairs({ Planner.FlightPathErrands(player, continentMap), ns.Dungeons.Errands() }) do
+        for _, errand in ipairs(more) do
+            errands[#errands + 1] = errand
+        end
     end
     plan = ns.Route.AddErrands(player, plan, errands, { travel = travel, yield = yield, keep = currentKey })
     ns.Group.ShareRoute(plan)
@@ -451,7 +490,7 @@ function Planner.NextZoneTravel(player, nextZone)
         local how
         if continent then
             local continentMap = ns.Zones.ContinentMap(player.uiMapId)
-            local nodes = continentMap and ns.Zones.FlightNodes(continentMap, ns.PlayerState.state.faction) or {}
+            local nodes = continentMap and ns.FlightPoints.Known(continentMap, ns.PlayerState.state.faction) or {}
             local travel = ns.Travel.New(nodes, ns.Route.RUN_SPEED, ns.Travel.FLY_SPEED, nil, Planner.TransportEdges())
             local _, found = travel(player, { continent = continent, wx = wx, wy = wy })
             how = found and found.transport and found or nil
@@ -463,7 +502,9 @@ end
 
 --- Flight points worth learning: any the route passes close to (a detour of up to
 --- FLIGHTPATH_DETOUR seconds), and with a bigger allowance the ones in the zone the player is
---- heading for next, since they will be used later.
+--- heading for next, since they will be used later. One right here comes before the route leaves.
+--- A flight master is also worth a visit when we do not know whether the player has the point: the
+--- map there tells it, for all the others on the continent too (see ns.FlightPoints).
 function Planner.FlightPathErrands(player, continentMap)
     if not continentMap then
         return {}
@@ -472,21 +513,41 @@ function Planner.FlightPathErrands(player, continentMap)
     local later = {}
     local nextZone = Planner.NextZone(player)
     if nextZone then
-        for _, node in ipairs(ns.Zones.UndiscoveredFlightNodes(nextZone.uiMapId, faction)) do
+        for _, node in ipairs(ns.FlightPoints.Missing(nextZone.uiMapId, faction)) do
             later[node.nodeID] = true
         end
     end
+    local missing = ns.FlightPoints.Missing(continentMap, faction)
+    if #ns.FlightPoints.Known(continentMap, faction) == 0 then
+        -- Without a single one the whole route is on foot, so the closest is worth a longer way.
+        local closest, closestYards
+        for _, node in ipairs(missing) do
+            local yards = node.continent == player.continent
+                and ns.Util.Distance(node.wx, node.wy, player.wx, player.wy) or math.huge
+            if not closest or yards < closestYards then
+                closest, closestYards = node, yards
+            end
+        end
+        if closest then
+            later[closest.nodeID] = true
+        end
+    end
     local errands = {}
-    for _, node in ipairs(ns.Zones.UndiscoveredFlightNodes(continentMap, faction)) do
+    for _, node in ipairs(missing) do
         local key = "flightpath:" .. node.nodeID
         if not ns.Settings.IsHidden(key) and not ns.Settings.IsSkipped(key) then
-            local mapId, x, y = ns.Zones.ToZoneMap(continentMap, node)
-            local point = { continent = node.continent, wx = node.wx, wy = node.wy, uiMapId = mapId, x = x, y = y }
+            local point = node.point
+            if point == node then
+                local mapId, x, y = ns.Zones.ToZoneMap(continentMap, node)
+                point = { continent = node.continent, wx = node.wx, wy = node.wy, uiMapId = mapId, x = x, y = y }
+            end
+            local here = point.continent == player.continent
+                and ns.Util.Distance(point.wx, point.wy, player.wx, player.wy) <= ns.Nearby.YARDS
             errands[#errands + 1] = {
-                key = key, point = point,
+                key = key, point = point, near = here and ns.Nearby.YARDS or nil,
                 budget = later[node.nodeID] and Planner.FLIGHTPATH_LATER or Planner.FLIGHTPATH_DETOUR,
                 action = { key = key, kind = "flightpath", questId = key, title = node.name,
-                    detail = L.FLIGHTPATH_DETAIL, xp = 0 },
+                    detail = node.seen and L.FLIGHTPATH_DETAIL or L.FLIGHTPATH_ASK, xp = 0 },
             }
         end
     end
@@ -555,6 +616,7 @@ function Planner.RouteEntries(player)
         and ns.Group.Plan(player, (Planner.TravelFrom(player)))
     if shared then
         routePlan, routeDirty = shared, true -- plan afresh when the others are gone
+        ns.Nearby.Clear()
     elseif due and not routeRoutine and not scanRoutine then
         startRoute(player)
     end
@@ -681,7 +743,16 @@ function Planner.Explain(questId)
         ok, reasonKey = false, "REASON_QUESTIE"
     end
     if ok then
-        return L.CMD_WHY_OK:format(questId, name)
+        local text = L.CMD_WHY_OK:format(questId, name)
+        if not view.route then
+            return text
+        end
+        for index, entry in ipairs(ranked) do
+            if entry.action.key == "pickup:" .. questId then
+                return text .. " " .. L.CMD_WHY_STOP:format(index)
+            end
+        end
+        return text .. " " .. L.CMD_WHY_LEFT:format(ns.Nearby.Reason(questId) or L.CMD_WHY_OTHERS)
     end
     local reason = L[reasonKey] or reasonKey
     if value then

@@ -27,6 +27,23 @@ ns.L = {
     XP_SHARE = "%s (%d%% of a level)",
     QUEST_ID = "Quest ID %d",
 
+    -- How to get to a place that is hard to get to, see Data/Tips.lua.
+    TIP_FOGGY = "Jump from the Arathi end of the broken bridge, right of the fallen chain, to the ledge on the "
+        .. "pillar. A mount, a speed boost or a slow fall helps.",
+    TIP_HALYNDOR = "The captain is on the deck of the northern of the two wrecks.",
+    TIP_STRONGBOX = "Jump off the west side of the ship and dive. The box is just inside a hole in the hull.",
+    TIP_SOGGY_SCROLL = "The scroll is under the bridge, not on it.",
+    TIP_MUSTY_SCROLL = "The scroll is in Bloodfen Burrow, the raptors' cave.",
+    TIP_CORTELLO = "Under water at the foot of the waterfall, not on the cliff above it.",
+    TIP_ELVEN_GEMS = "Wear the Goggles of Gem Hunting: they show the gems off the coast on your minimap.",
+    TIP_FAITH = "Jump off the planks at the top. You land safely with Dorn Plainstalker.",
+    TIP_HILARY = "It is in the lake. Look for a pile of glinting mud.",
+    TIP_PAOKA = "Take the path up at the south-eastern edge of Highperch.",
+    TIP_SECRET_NOTES = "The path up starts at the big blue totem by the road. Two of the notes are on rocks of their "
+        .. "own, across the bridges.",
+    TIP_HALEH = "She is on the mountain above Mazthoril. The blue runes in the cave's lowest chamber take you up.",
+    WAY_ROUND = "You did not get past this spot, so the route now goes round it.",
+
     LIST_ROUTE = "Route",
     LIST_ROUTE_INFO = "%d stops, %d min",
     LIST_NEXT = "Next",
@@ -42,6 +59,7 @@ ns.L = {
     TRANSPORT_skyship = "skyship",
     TRANSPORT_tram = "tram",
     FLIGHTPATH_DETAIL = "Learn the flight path",
+    FLIGHTPATH_ASK = "Talk to the flight master, so the route knows where you can fly",
     FARM_TO_LEVEL = "Kill these until level %d, about %d min",
     FARM_AWHILE = "Kill these for about %d min",
     PINNED = "You chose this stop. Click to let go.",
@@ -99,6 +117,37 @@ ns.L = {
     TOWN_DRINK_NONE = "Drink, none left",
     TOWN_AMMO = "Ammunition, %d left",
     TOWN_AMMO_NONE = "Ammunition, none left",
+
+    -- Items that quests need, and what is done at merchants.
+    ITEM_NEEDED = "Needed for %s",
+    ITEM_NEEDED_LATER = "Needed later for %s",
+    ITEM_COUNT = "%s (%d/%d)",
+    ITEM_MORE = "and %d more quests",
+    MERCHANT_SOLD_ONE = "Sold 1 grey item for %s.",
+    MERCHANT_SOLD = "Sold %d grey items for %s.",
+    MERCHANT_REPAIRED = "Repaired for %s.",
+    MERCHANT_REPAIR_POOR = "You can't afford the repair (%s).",
+    MERCHANT_TOOK_BACK = "Bought %s back, you need it for %s. Sell it again if you really want to.",
+    MERCHANT_TOOK_BACK_STARTS = "Bought %s back, it begins a quest. Sell it again if you really want to.",
+    MERCHANT_LATER = "You sold %s. You will need it for %s, and can still buy it back.",
+
+    -- Quests on offer right here that the route has no use for, see Logic/Nearby.lua.
+    TAKE_TURNIN = "take it with you and turn it in when you get to %s",
+    TAKE_DO = "take it with you and do it when you get to %s",
+    TAKE_ALONG = "take it with you for later",
+    NEARBY_MORE = "%d quests here are left out",
+    NEARBY_LINE = "%s: %s",
+    NEARBY_HARD = "Too hard until level %d",
+    NEARBY_GROUP = "Elites, only with a group",
+    NEARBY_BATTLEGROUND = "Done in a battleground",
+    NEARBY_DUNGEON = "Done inside %s",
+    NEARBY_FAR = "Not worth it now, %d min for %s XP",
+    NEARBY_NO_WAY = "No known way there",
+    NEARBY_ENOUGH = "You carry enough quests for later already",
+    NEARBY_LOG = "Your quest log is nearly full",
+    NEARBY_AWAY = "It takes you across the sea to %s",
+    NEARBY_UNKNOWN = "Not known where to do it",
+    NEARBY_OTHER = "It rules out another quest that is closer",
 
     -- Dungeons.
     DUNGEON_PAYS = "%s is worth doing now",
@@ -163,6 +212,8 @@ ns.L = {
     ARROW_TOOLTIP = "Points to the next step. Green is the right way, red the wrong way.\n"
         .. "Drag to move. Right-click for the menu.",
     ARROW_ARRIVED = "You are there",
+    ARROW_SEARCHING = "Finding the shortest way",
+    ARROW_GAP = "no path for the last %d yd",
     ARROW_FARM = "Farm around here",
     ARROW_FARM_LEVEL = "until level %d",
     ARROW_CORPSE = "to your corpse",
@@ -201,13 +252,14 @@ ns.L = {
     MENU_UNPIN = "Let go of this stop",
     MENU_DIARY = "Leveling stats",
     MENU_RESET = "Show hidden quests again",
+    MENU_AUTOMATIC = "Quest givers and merchants",
     MENU_THEME = "Theme",
     MENU_OPTIONS = "Options ...",
     MENU_CLOSE = "Hide window",
 
     MAPBUTTON_TITLE = "QuestKompas route",
     MAPBUTTON_LEGEND_WALK = "Solid line: the way to walk, round hills and water",
-    MAPBUTTON_LEGEND_DOTS = "Dots: straight there, the way is not known yet",
+    MAPBUTTON_LEGEND_DOTS = "Dots: straight there, the way is still being worked out or is not known",
     MAPBUTTON_LEGEND_RIDE = "Dashes: a flight path, boat, zeppelin or tram",
     MAPBUTTON_NO_WALKMAPS = "Install the addon Shortest Path Forever to see the real way to walk everywhere."
         .. " Without it, only paths you have walked before are known.",
@@ -221,6 +273,8 @@ ns.L = {
     OPT_SECTION_MAP = "Map",
     OPT_SECTION_ROUTE = "Route",
     OPT_SECTION_COMPANY = "Classes, dungeons and friends",
+    OPT_SECTION_BAGS = "Bags and merchants",
+    OPT_SECTION_QUESTS = "Quest givers",
     OPT_SECTION_TOWN = "Town",
     OPT_SECTION_DIARY = "Leveling stats",
     OPT_SECTION_ARROW = "Arrow",
@@ -233,7 +287,8 @@ ns.L = {
     OPT_SHOWN = "Show the window",
     OPT_SHOWN_TT = "Show the QuestKompas window. Same as /qk.",
     OPT_AUTOARROW = "Automatic waypoint",
-    OPT_AUTOARROW_TT = "Put Blizzard's waypoint on the best suggestion every time it changes.",
+    OPT_AUTOARROW_TT = "Also put the game's own waypoint on the next step. A waypoint you set yourself is left alone."
+        .. " With the addon Shortest Path Forever its arrow then leads you, and QuestKompas hides its own.",
     OPT_SHOWARROW = "Direction arrow",
     OPT_SHOWARROW_TT = "Show an arrow on screen that turns with you and points to the next step.",
     OPT_ARROWSCALE = "Arrow size",
@@ -255,12 +310,35 @@ ns.L = {
     OPT_CLASSQUESTS = "Class quests first",
     OPT_CLASSQUESTS_TT = "Mark the quests that only your class can do, and let the route take them first"
         .. " even when they give a little less XP. Also shows them for a while after they turn grey.",
+    OPT_NEARBY = "Quests here that are left out",
+    OPT_NEARBY_TT = "When you stand near a quest that is not in the route, say so under the route, and why.",
     OPT_DUNGEONS = "Suggest dungeons",
     OPT_DUNGEONS_TT = "Say when you have enough quests for a dungeon that the trip pays as well as leveling on alone,"
         .. " and let the route pick up the last ones.",
     OPT_GROUPROUTE = "Shared route in a party",
     OPT_GROUPROUTE_TT = "Follow one route with party members who have QuestKompas, with the quests you share first."
         .. " Your quest log and progress are sent to the party's QuestKompas for it.",
+    OPT_QUESTITEMS = "Mark items for quests",
+    OPT_QUESTITEMS_TT = "Put the game's yellow quest frame round everything in your bags that a quest in your log"
+        .. " needs, also ordinary things like cloth and meat. A grey \"!\" means that a later quest will need it."
+        .. " The tooltip says which quest.",
+    OPT_QUESTITEMGUARD = "Buy back sold quest items",
+    OPT_QUESTITEMGUARD_TT = "When you sell something that a quest in your log needs, buy it back at once for the same"
+        .. " money. Sell it once more to sell it anyway.",
+    OPT_AUTOSELL = "Sell grey items",
+    OPT_AUTOSELL_TT = "Sell all grey items when you open a merchant, except those a quest needs."
+        .. " Hold Shift while you open the merchant to skip it.",
+    OPT_AUTOREPAIR = "Repair",
+    OPT_AUTOREPAIR_TT = "Repair everything, also what is in your bags, with your own money when you open a merchant who"
+        .. " can. Hold Shift while you open the merchant to skip it.",
+    OPT_AUTOACCEPT = "Accept quests",
+    OPT_AUTOACCEPT_TT = "Take the quests of whoever you talk to. You still decide about grey and repeatable quests,"
+        .. " escorts, quests that turn on PvP, quests that rule each other out, and those you have hidden."
+        .. " Hold Shift while you talk to skip it.",
+    OPT_AUTOTURNIN = "Turn in quests",
+    OPT_AUTOTURNIN_TT = "Turn in finished quests to whoever you talk to. When you can choose between rewards, the"
+        .. " window opens at the rewards and waits for you to choose. Quests that cost money are left to you."
+        .. " Hold Shift while you talk to skip it.",
     OPT_TOWN = "Checklist in town",
     OPT_TOWN_TT = "When you are in a town: new skills to learn, repairs and grey items to sell,"
         .. " before the route goes on.",
@@ -278,6 +356,11 @@ ns.L = {
     OPT_HIDEININSTANCE_TT = "Hide the window and arrow in dungeons and raids, where there are no quest suggestions.",
     OPT_FADEINCOMBAT = "Fade in combat",
     OPT_FADEINCOMBAT_TT = "Make the window and arrow almost transparent while you are in combat.",
+    OPT_LOGINMESSAGE = "Message at login",
+    OPT_LOGINMESSAGE_TT = "Write the version and the most useful commands in the chat when you log in.",
+    OPT_UPDATENOTICE = "Tell me about new versions",
+    OPT_UPDATENOTICE_TT = "Write a line in the chat when somebody in your guild or party has a newer QuestKompas."
+        .. " For this your version number is sent to theirs.",
     OPT_SCALE = "Size",
     OPT_SCALE_TT = "Scale the whole window.",
     OPT_OPACITY = "Background",
@@ -297,6 +380,9 @@ ns.L = {
     THEME_FACTION = "Horde & Alliance",
     THEME_FACTION_NOTE = "The frame and crest of your own side.",
 
+    LOGIN_NAME = "QuestKompas by The-Tav",
+    LOGIN_COMMANDS = "/qk: window, /qk options: settings, /qk auto: quests and merchants, /qk help: the rest",
+    UPDATE_OUT = "version %s is out, you have %s. Get it at %s",
     CMD_HELP = {
         "/qk - show or hide the window",
         "/qk arrow - show or hide the direction arrow",
@@ -308,6 +394,7 @@ ns.L = {
         "/qk group - show who you share the route with",
         "/qk compact - switch between full and compact view",
         "/qk lock - lock or unlock the window and arrow",
+        "/qk auto <accept, turnin, sell or repair> - do it by itself or not; without a word, list them",
         "/qk options - open the options",
         "/qk theme <name> - change how it looks; without a name, list the themes",
         "/qk reset - show hidden and skipped quests again",
@@ -327,6 +414,8 @@ ns.L = {
     CMD_THEME_SET = "Theme: %s.",
     CMD_THEME_LIST = "Choose with /qk theme <name>:",
     CMD_THEME_NOW = " (in use)",
+    CMD_AUTO_SET = "%s: %s.",
+    CMD_AUTO_LIST = "Done by itself at quest givers and merchants. Switch with /qk auto <word>:",
     CMD_DEBUG_ON = "Debug is on.",
     CMD_DEBUG_OFF = "Debug is off.",
     CMD_MAP_ON = "The walking route is shown on the world map.",
@@ -339,6 +428,9 @@ ns.L = {
     CMD_WHY_USAGE = "Usage: /qk why <quest id>",
     CMD_WHY_UNKNOWN = "Quest %d is not in QuestieDB.",
     CMD_WHY_OK = "Quest %d (%s) can be taken now.",
+    CMD_WHY_STOP = "It is stop %d in your route.",
+    CMD_WHY_LEFT = "It is not in your route. %s.",
+    CMD_WHY_OTHERS = "Other quests give more XP for the time",
     CMD_WHY_NO = "Quest %d (%s) can't be taken: %s",
     ON = "on",
     OFF = "off",

@@ -28,6 +28,7 @@ local CHEVRON, CHEVRON_GAP, CHEVRON_SPEED = 15, 52, 26 -- speed in units per sec
 local PIN_NOW, PIN_LATER, SAME_SPOT = 26, 20, 11
 local RIDE = 22                  -- the icon on a flight path or a boat's route
 local BEND = 14                  -- how softly a corner is rounded
+local STRAY = 1.5                -- how far the drawn line may lie from the real way
 local REDRAW_SECONDS = 0.05      -- at most this often while zooming
 
 MapRoute.UPDATE_SECONDS = 0.1
@@ -173,16 +174,16 @@ local function drawPiece(pools, layer, piece)
         return
     end
     local color = look("line")
-    local line = Curve.Round(Curve.Thin(points, 5), BEND)
+    local line = Curve.Round(Curve.Simplify(points, STRAY), BEND)
     if piece.known then
         local width = (current or pointedAt) and look("now") or look("later")
-        for i = 2, #line do
-            segment(pools, layer, line[i - 1][1], line[i - 1][2], line[i][1], line[i][2], width, color, alpha)
-        end
+        Curve.Strokes(line, width + look("rimWidth"), function(x1, y1, x2, y2)
+            segment(pools, layer, x1, y1, x2, y2, width, color, alpha)
+        end)
     else
         dotted(pools, layer, line, (current or pointedAt) and DOT_NOW or DOT_LATER, color, alpha)
     end
-    if piece.live then
+    if piece.live and piece.known then
         chevronPath = line
     end
 end
@@ -233,6 +234,10 @@ local function showPinTooltip(pin)
         local sentence = Steps.Sentence(entry, entry.point.uiMapId)
         if sentence ~= "" then
             GameTooltip:AddLine(sentence, 1, 1, 1, true)
+        end
+        local tip = ns.Tips.For(action)
+        if tip then
+            GameTooltip:AddLine(tip, 0.8, 0.8, 0.8, true)
         end
     end
     GameTooltip:AddLine(Theme.Bright("hint", pin.isTarget and ns.Planner.GetPinnedKey() and L.TOOLTIP_UNPIN

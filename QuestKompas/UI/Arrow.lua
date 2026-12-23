@@ -179,14 +179,26 @@ local function update()
         return
     end
 
-    distance = math.max(distance, walkLeft or 0)
-    local minutes = distance / math.max(1, ns.Route.RUN_SPEED) / 60
-    local text = L.YARDS:format(Util.FormatNumber(math.floor(distance + 0.5)))
-    if minutes >= 1 then
-        text = text .. ", " .. L.TIME_MINUTES:format(math.floor(minutes + 0.5))
+    local text
+    if not corpse and not walkLeft and ns.Settings.Get("walkMaps") and ns.WalkMaps.Searching(point) then
+        text = L.ARROW_SEARCHING -- the straight line would name too few yards
+    else
+        distance = math.max(distance, walkLeft or 0)
+        local minutes = distance / math.max(1, ns.Route.RUN_SPEED) / 60
+        text = L.YARDS:format(Util.FormatNumber(math.floor(distance + 0.5)))
+        if minutes >= 1 then
+            text = text .. ", " .. L.TIME_MINUTES:format(math.floor(minutes + 0.5))
+        end
     end
-    setText(text, corpse and L.ARROW_CORPSE or via and (how.transport
-        and L.ARROW_TO_TRANSPORT:format(L["TRANSPORT_" .. how.transport]) or L.ARROW_TO_FLIGHT) or nil)
+    local info
+    if corpse then
+        info = L.ARROW_CORPSE
+    elseif via then
+        info = how.transport and L.ARROW_TO_TRANSPORT:format(L["TRANSPORT_" .. how.transport]) or L.ARROW_TO_FLIGHT
+    elseif walkLeft and ns.WalkMaps.Gap(point) then
+        info = L.ARROW_GAP:format(math.floor(ns.WalkMaps.Gap(point) + 0.5))
+    end
+    setText(text, info)
 
     local facing = GetPlayerFacing()
     local bearing = ns.Zones.Bearing(player.uiMapId, player, aim)
@@ -290,7 +302,8 @@ function Arrow.UpdateVisibility()
             wanted = false
         end
     end
-    frame:SetShown(wanted)
+    -- One arrow at a time: when Shortest Path Forever leads somewhere the player chose, its arrow does.
+    frame:SetShown(wanted and not ns.WalkMaps.Leading())
     frame:SetAlpha((inCombat and ns.Settings.Get("fadeInCombat")) and 0.35 or 1)
 end
 

@@ -52,6 +52,13 @@ function Steps.Tag(action)
     return Steps.IsClassQuest(action) and L.TAG_CLASS or action.dungeon and L.TAG_DUNGEON or nil
 end
 
+--- The title in the colour of its level with the kind of quest behind it, for our own windows.
+function Steps.ColoredTitle(action)
+    local tag = Steps.Tag(action)
+    local title = Theme.Say(Theme.QuestColor(Steps.Level(action)), Steps.Title(action))
+    return tag and title .. " " .. Theme.Say("textMuted", tag) or title
+end
+
 --- What to do, in a sentence. Names the zone too when it is not the one the player is in.
 ---@param playerMapId number?
 ---@return string empty when the name says it all
@@ -72,7 +79,8 @@ function Steps.Sentence(entry, playerMapId)
     return action.needLevel and L.STEP_LEVEL:format(text, action.needLevel) or text
 end
 
---- What else there is to know before going: for which dungeon, for whom, and whether to go alone.
+--- What else there is to know before going: for which dungeon, for whom, whether to go alone, and
+--- what to do with a quest that is only taken along.
 ---@param color fun(name: string, text: string): string Theme.Say for our windows, Theme.Bright for a tooltip
 ---@return string empty when there is nothing
 function Steps.Notes(action, color)
@@ -84,6 +92,7 @@ function Steps.Notes(action, color)
     if Steps.NeedsGroup(action) then
         parts[#parts + 1] = color("warn", L.NEEDS_GROUP)
     end
+    parts[#parts + 1] = action.note
     return Util.Capitalize(table.concat(parts, ", "))
 end
 
@@ -132,6 +141,7 @@ function Steps.ShowTooltip(owner, entry, hint, playerMapId)
     line(Steps.Sentence(entry, playerMapId), 1)
     line(entry.flight and Steps.Travel(entry.flight), 1)
     line(Steps.Notes(action, Theme.Bright), 1)
+    line(ns.Tips.For(action), 1)
     line(Steps.IsClassQuest(action) and L.CLASS_QUEST_TT, 0.8)
     line(Steps.Xp(action), 0.8)
     if entry.order and entry.order > 1 and entry.leg and not entry.flight then

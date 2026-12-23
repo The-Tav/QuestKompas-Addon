@@ -1,12 +1,18 @@
 # Makes a GitHub release when main gets a new version: reads the version from the TOC, and if it
 # has no release yet, zips the QuestKompas folder and publishes it with release-notes/<version>.md.
 # The zip always has the same name, so releases/latest/download/QuestKompas.zip never changes.
+# The same zip then goes to CurseForge, once the project id and the CF_API_TOKEN secret are in place.
 name: Release
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      curseforge:
+        description: Upload the newest version to CurseForge again, if that failed
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -22,14 +28,25 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Publish the version in the TOC
+        id: github
         run: |
           version=$(sed -n 's/^## Version: *//p' QuestKompas/QuestKompas.toc | tr -d '\r')
           if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::'$version' is not a finished version"; exit 1
           fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
           if gh release view "$version" >/dev/null 2>&1; then
-            echo "$version is already released"; exit 0
+            echo "$version is already released"
+            gh release download "$version" --pattern QuestKompas.zip
+            exit 0
           fi
           zip -qr QuestKompas.zip QuestKompas
           gh release create "$version" QuestKompas.zip --target "$GITHUB_SHA" --latest \
             --title "QuestKompas $version" --notes-file "release-notes/$version.md"
+          echo "new=true" >>"$GITHUB_OUTPUT"
+
+      - name: Upload the same zip to CurseForge
+        if: steps.github.outputs.new == 'true' || inputs.curseforge
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: bash .github/curseforge.sh "${{ steps.github.outputs.version }}"

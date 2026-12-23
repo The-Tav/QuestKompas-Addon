@@ -1,4 +1,4 @@
--- Lines on a plane, as lists of points { x, y }: thinned, rounded, cut into dashes and clipped.
+-- Lines on a plane, as lists of points { x, y }: simplified, rounded, cut into dashes and clipped.
 -- Pure geometry for the route on the world map and the minimap; nothing here knows about frames.
 
 local _, ns = ...
@@ -11,24 +11,70 @@ local function distance(a, b)
     return sqrt(dx * dx + dy * dy)
 end
 
---- Leaves out points closer than `step` to the one before. The first and the last stay.
+--- How far p is from the stretch between a and b.
+local function off(p, a, b)
+    local dx, dy = b[1] - a[1], b[2] - a[2]
+    local length = dx * dx + dy * dy
+    local t = length > 0 and max(0, min(1, ((p[1] - a[1]) * dx + (p[2] - a[2]) * dy) / length)) or 0
+    return distance(p, { a[1] + dx * t, a[2] + dy * t })
+end
+
+--- Keeps only the points that matter: no point left out lies further than `stray` from the line that is
+--- left (Douglas-Peucker). Small jerks go, real bends stay where they are.
 ---@param points table[] { x, y }
 ---@return table[]
-function Curve.Thin(points, step)
-    local out = { points[1] }
-    for i = 2, #points - 1 do
-        if distance(out[#out], points[i]) >= step then
-            out[#out + 1] = points[i]
+function Curve.Simplify(points, stray)
+    if #points < 3 then
+        return points
+    end
+    local keep, open = { [1] = true, [#points] = true }, { { 1, #points } }
+    while #open > 0 do
+        local first, last = unpack(table.remove(open))
+        local far, at = stray, nil
+        for i = first + 1, last - 1 do
+            local distanceOff = off(points[i], points[first], points[last])
+            if distanceOff > far then
+                far, at = distanceOff, i
+            end
+        end
+        if at then
+            keep[at] = true
+            open[#open + 1], open[#open + 2] = { first, at }, { at, last }
         end
     end
-    local last = points[#points]
-    if #points > 1 then
-        if #out > 1 and distance(out[#out], last) < step then
-            out[#out] = nil
+    local out = {}
+    for i, point in ipairs(points) do
+        if keep[i] then
+            out[#out + 1] = point
         end
-        out[#out + 1] = last
     end
     return out
+end
+
+--- Calls visit(x1, y1, x2, y2) for each straight stroke of a line that is drawn `width` wide. In a bend
+--- two strokes with square ends leave a gap on the outside, so both reach just far enough past it.
+function Curve.Strokes(points, width, visit)
+    local ux, uy, lengths = {}, {}, {}
+    for i = 1, #points - 1 do
+        local a, b = points[i], points[i + 1]
+        local length = distance(a, b)
+        lengths[i] = length
+        ux[i], uy[i] = length > 0 and (b[1] - a[1]) / length or 0, length > 0 and (b[2] - a[2]) / length or 0
+    end
+    --- How far past the bend between stroke i and the next one.
+    local function past(i)
+        if not lengths[i] or not lengths[i + 1] or lengths[i] == 0 or lengths[i + 1] == 0 then
+            return 0
+        end
+        local cos = ux[i] * ux[i + 1] + uy[i] * uy[i + 1]
+        return width / 2 * min(1, sqrt(max(0, 1 - cos) / max(1e-6, 1 + cos)))
+    end
+    for i = 1, #points - 1 do
+        if lengths[i] > 0 then
+            local a, b, before, after = points[i], points[i + 1], past(i - 1), past(i)
+            visit(a[1] - ux[i] * before, a[2] - uy[i] * before, b[1] + ux[i] * after, b[2] + uy[i] * after)
+        end
+    end
 end
 
 --- Rounds every bend, starting at most `reach` before it, so a walk flows instead of jerking.

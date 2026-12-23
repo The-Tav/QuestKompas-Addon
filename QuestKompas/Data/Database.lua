@@ -200,7 +200,7 @@ function Database.ServiceNpcs(factionLetter, classToken, yield)
     local flags = library.Enum and library.Enum.npcFlags
     local npc = library.Npc
     local found = { innkeeper = {}, trainer = {}, vendor = {}, repair = {}, food = {}, drink = {}, arrows = {},
-        shots = {} }
+        shots = {}, flightmaster = {} }
     if not flags or not npc.GetAllIds then
         return found
     end
@@ -236,6 +236,9 @@ function Database.ServiceNpcs(factionLetter, classToken, yield)
                     if is(flags.REPAIR) then
                         add("repair", npcId)
                     end
+                    if is(flags.FLIGHT_MASTER) then
+                        add("flightmaster", npcId)
+                    end
                     if trainer and title and title == trainerTitle then
                         add("trainer", npcId)
                     end
@@ -254,6 +257,30 @@ end
 function Database.ItemSources(itemId)
     local item = lib().Item
     return item.npcDrops(itemId), item.objectDrops(itemId)
+end
+
+--- The items a quest needs. Cheap: called for every quest, without building full records.
+---@return number[]? wanted what is handed in or has to be carried, number[]? tools what it takes to get there,
+---  number[]? starters items that begin the quest when they are used
+function Database.QuestItems(questId)
+    local quest = lib().Quest
+    local objectives = quest.objectives and quest.objectives(questId)
+    local wanted
+    for _, row in ipairs(objectives and objectives[3] or {}) do
+        wanted = wanted or {}
+        wanted[#wanted + 1] = row[1]
+    end
+    local startedBy = quest.startedBy and quest.startedBy(questId)
+    return wanted, quest.requiredSourceItems and quest.requiredSourceItems(questId) or nil, startedBy and startedBy[3]
+end
+
+local PARTY_ACCEPT = 2 -- questFlags: the whole party is asked, because it begins at once
+
+--- Quests that begin the moment they are taken, nearly all of them escorts.
+---@return boolean
+function Database.StartsAtOnce(questId)
+    local flags = lib().Quest.questFlags
+    return flags ~= nil and ns.Util.HasFlag(flags(questId) or 0, PARTY_ACCEPT)
 end
 
 --- Base quest XP as recorded by QuestieDB's support data: level the value is for, and XP.

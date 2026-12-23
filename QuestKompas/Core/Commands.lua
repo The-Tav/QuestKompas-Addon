@@ -166,6 +166,30 @@ local function why(argument)
     Util.Print(ns.Planner.Explain(questId))
 end
 
+--- What can be done by itself, in the order the menu and "/qk auto" show it.
+Commands.AUTOMATIC = {
+    { name = "accept", key = "autoAccept", label = L.OPT_AUTOACCEPT },
+    { name = "turnin", key = "autoTurnIn", label = L.OPT_AUTOTURNIN },
+    { name = "sell", key = "autoSell", label = L.OPT_AUTOSELL },
+    { name = "repair", key = "autoRepair", label = L.OPT_AUTOREPAIR },
+}
+
+--- "/qk auto" lists what is on, "/qk auto repair" switches one of them.
+local function automatic(argument)
+    for _, spec in ipairs(Commands.AUTOMATIC) do
+        if spec.name == argument:lower() then
+            local enabled = not ns.Settings.Get(spec.key)
+            ns.Settings.Set(spec.key, enabled)
+            Util.Print(L.CMD_AUTO_SET:format(spec.label, enabled and L.ON or L.OFF))
+            return
+        end
+    end
+    Util.Print(L.CMD_AUTO_LIST)
+    for _, spec in ipairs(Commands.AUTOMATIC) do
+        Util.Print(("  %s: %s, %s"):format(spec.name, spec.label, ns.Settings.Get(spec.key) and L.ON or L.OFF))
+    end
+end
+
 local function openOptions()
     ns.Options.Open()
 end
@@ -196,6 +220,13 @@ local function toggleDebug()
     Util.Print(enabled and L.CMD_DEBUG_ON or L.CMD_DEBUG_OFF)
 end
 
+--- Two lines in the chat at login: which version this is, and the commands worth knowing.
+function Commands.Greet()
+    local gold = function(text) return ns.Theme.Bright("gold", text) end
+    print(gold(L.LOGIN_NAME) .. " " .. (ns.version:find("^%d") and "v" or "") .. ns.version)
+    print((L.LOGIN_COMMANDS:gsub("/qk ?%l*", gold)))
+end
+
 -- English names; the Danish ones from earlier versions still work.
 local handlers = {
     [""] = function() ns.MainFrame.Toggle() end,
@@ -208,6 +239,7 @@ local handlers = {
     group = group, gruppe = group,
     compact = toggleCompact, kompakt = toggleCompact,
     lock = toggleLock, ["lås"] = toggleLock, laas = toggleLock,
+    auto = automatic, automatic = automatic, automatisk = automatic,
     options = openOptions, indstillinger = openOptions,
     theme = theme, themes = theme, tema = theme,
     reset = reset, nulstil = reset,

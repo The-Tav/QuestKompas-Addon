@@ -622,9 +622,12 @@ end
 ---                       eligibility = EligibilityContext, yield = fun()?,
 ---                       offers = QuestOffer[]? (the game's offers the scan missed),
 ---                       weight = fun(questId): number? (how many players a quest helps) }
----@return RouteQuest[] quests, number unknown quests in the log that cannot be placed
+---@return RouteQuest[] quests
+---@return number unknown quests in the log that cannot be placed
+---@return table<number, string> left quests on offer that cannot be planned at all: [questId] = "UNKNOWN"
+---                       (no place for some of it) or "OTHER" (it rules out one that is closer)
 function Candidates.RouteQuests(playerState, pickupIds, player, options)
-    local quests, known, unknown = {}, {}, 0
+    local quests, known, unknown, left = {}, {}, 0, {}
     local level = playerState.level
     local isExcluded = options.isExcluded or function() return false end
 
@@ -655,7 +658,7 @@ function Candidates.RouteQuests(playerState, pickupIds, player, options)
         end
     end
     if not options.allowNew then
-        return quests, unknown
+        return quests, unknown, left
     end
     for _, offer in ipairs(options.offers or {}) do
         local record = not known[offer.questId] and ns.Database.Quest(offer.questId)
@@ -681,7 +684,13 @@ function Candidates.RouteQuests(playerState, pickupIds, player, options)
         local record = not known[questId] and not playerState.completed[questId] and ns.Database.Quest(questId)
         if record and nearestOfItsKind(record, offered, player) then
             -- A summons to a class quest that can be had without it is not worth a detour.
-            add(newQuest(record, level, player, nil, offered[record.nextQuestInChain or 0]))
+            local quest = newQuest(record, level, player, nil, offered[record.nextQuestInChain or 0])
+            if not quest then
+                left[questId] = "UNKNOWN"
+            end
+            add(quest)
+        elseif record then
+            left[questId] = "OTHER"
         end
     end
 
@@ -762,7 +771,7 @@ function Candidates.RouteQuests(playerState, pickupIds, player, options)
         end
         frontier = nextFrontier
     end
-    return quests, unknown
+    return quests, unknown, left
 end
 
 --- How many steps down a quest chain the route looks for follow-ups.

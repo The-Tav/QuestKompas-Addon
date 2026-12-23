@@ -7,7 +7,7 @@ QuestKompas looks at your level, race and class, the quests you have turned in a
 - **Turn in**: a quest in your log is done, and the quest giver is near.
 - **Do**: an objective of an active quest (kill, collect, explore), at the place where most of it is.
 - **Pick up**: a new quest you can take, also quests you can take one level from now, once the route has earned the XP.
-- **Learn flight path**: an undiscovered flight master the route passes close to, or one in the zone you are heading for.
+- **Learn flight path**: a flight master you have not learned that is close to you or the route, or in the zone you are heading for. The game does not tell addons which flight paths you have, so open the map at a flight master once on each continent: from then on the route knows.
 
 Class quests come first, a dungeon is suggested when your quests make it pay, and a friend with the addon can follow the same route as you.
 
@@ -56,7 +56,7 @@ How everything looks is up to you. Choose under *Theme* in the options or in the
 The world map shows the way you have to walk, from you and through every stop, with a number on each:
 
 - **Solid line**: the way to walk, round hills, cliffs and water.
-- **Dots**: straight there. Nobody has shown the addon the way yet.
+- **Dots**: straight there. The shortest way is still being worked out, or nobody has shown the addon the way yet.
 - **Dashes**: a flight path, boat, zeppelin or tram.
 - **Circle**: an area to farm in. On the minimap it is a ring of dots.
 
@@ -72,13 +72,26 @@ Buttons: **Skip** (10 minutes), **Hide** (hide the quest on this character) and 
 
 Addons can't read the terrain, so the arrow can't know about hills and cliffs by itself. Instead it **learns paths**: everywhere you walk is stored (account-wide), and when a known path to the target is at most 60 % longer than the straight line, the arrow follows it. The first time in an area it points straight.
 
-**Real walking routes**: with the addon [Shortest Path Forever](https://www.curseforge.com/wow/addons/shortest-path-forever) installed, the arrow and the maps ask it for the way and follow it round cliffs, walls and water, also where you have never been. The distance is then what is left to walk, not the straight line. It is optional; without it the arrow uses learned paths. Shortest Path Forever also starts a journey of its own, with its own arrow, when a map pin is placed, and QuestKompas places one. To see only the QuestKompas arrow, turn off *Route to your map pin* in its Guidance settings, or the waypoint here with `/qk waypoint`.
+**Real walking routes**: with the addon [Shortest Path Forever](https://www.curseforge.com/wow/addons/shortest-path-forever) installed, the arrow and the maps ask it for the way and follow it round cliffs, walls and water, also where you have never been. The distance is then what is left to walk, not the straight line. It is optional; without it the arrow uses learned paths. A long way can take a few seconds to work out; the arrow then says *Finding the shortest way*. When you place a map pin yourself, Shortest Path Forever leads you there with its own arrow, and ours steps aside until you arrive. `/qk waypoint` makes QuestKompas place the game's map pin on every step as well; it is off, because it gives you a second arrow.
 
 **Farming**: sometimes killing creatures in one place until the next level beats walking on, for example when that level opens a round of new quests. The route then has a *Farm* stop with the place, the level it leads to and the minutes it takes. It is judged by your own time from kill to kill (rests included), the XP your kills give and your rested XP, so it needs about 20 kills first; before that it only comes up when there is nothing else to do. Farming has to make the plan clearly better, so quests win when it is close. Turn it off with *Suggest farming* in the options.
 
 **In town**: a list over the step, *In town*, with what you need and someone there can provide: new skills at your class trainer, repairs (an item at 60 % or less), grey items to sell or full bags, and food, drink and ammunition when you are running low. Click a line to be led there; **Skip** and **Hide** then work on it too. A line is ticked off when it is done, and the red cross puts the list away until the next town. Supplies are only mentioned once the addon has seen them on your character.
 
+**In your bags**: a yellow frame marks what a quest in your log needs, also ordinary things like cloth and meat that the game does not mark itself. A grey "!" marks what a quest you can get within the next 10 levels will need. The tooltip names the quest. When you sell something a quest in your log still needs, or something that begins a quest, it is bought back at once; sell it again to sell it anyway. Both can be turned off in the options.
+
+**At merchants and quest givers** QuestKompas can do four things by itself. All are off until you turn them on, in the options, in the right-click menu under *Quest givers and merchants* or with `/qk auto`:
+
+- **Sell grey items**, except those a quest needs.
+- **Repair** everything with your own money.
+- **Accept quests** of whoever you talk to. Grey and repeatable quests, escorts, quests that turn on PvP, quests that rule each other out and those you have hidden are left to you.
+- **Turn in quests** that are finished. When you can choose between rewards, the window opens at the rewards and waits for you. Quests that cost money are left to you.
+
+Hold Shift while you talk to someone to skip it that time.
+
 **Dungeons**: dungeon quests can't be part of the route. Instead a line under the list says when they make the trip pay: at least two quests, and as much XP per hour, with the way there, as you make now. When a few more quests would do it, it says which, and the route picks them up. Click it to be led to the entrance. The length of a run (an hour) and the XP from its kills (a third of your own pace) are assumptions until you have done a run; after that your own runs are used. `/qk dungeons` lists every dungeon you have quests for.
+
+**Quests right where you stand** are never passed over without a word. The route looks about half an hour ahead, so a quest you hand in somewhere it does not get to has no place in it. When such a quest is worth it, picking it up becomes the next stop all the same, and the step says what to do with it, for example *Take it with you and turn it in when you get to Ironforge*. Any other quest within 100 yards that you could take gets a line under the route with the reason: too hard until a certain level, elites, too little XP for the time, and so on. Click the line to go there first, or the × to put it away for two hours. It is quiet about grey and repeatable quests and those 10 or more levels above you. Turn the lines off with *Quests here that are left out* in the options.
 
 **Class quests** have *(Class)* after the name, as in the game. They count for two and a half times their XP, and for at least two ordinary quests, so the route takes them first without crossing the world for them. All quests that only your class can do count: the data lists items as rewards, but not the abilities, so the addon can't tell the big ones from the small ones.
 
@@ -95,7 +108,8 @@ Addons can't read the terrain, so the arrow can't know about hills and cliffs by
 | `/qk` | Show or hide the window |
 | `/qk arrow` | Show or hide the direction arrow |
 | `/qk map` | Show or hide the walking route on the world map |
-| `/qk waypoint` | Blizzard's automatic waypoint on or off |
+| `/qk waypoint` | The game's own map pin on every step on or off (off from the start) |
+| `/qk auto <word>` | Turn `accept`, `turnin`, `sell` or `repair` on or off; without a word, list them |
 | `/qk route` | Switch between a route and the nearest step |
 | `/qk stats` | Open your leveling stats |
 | `/qk dungeons` | Dungeons you have quests for, and what they are worth |
@@ -108,9 +122,13 @@ Addons can't read the terrain, so the arrow can't know about hills and cliffs by
 | `/qk paths` | What the arrow has learned about paths |
 | `/qk report` | Show and save quests with missing data (see below) |
 | `/qk reset` | Show hidden and skipped quests again |
-| `/qk why <quest id>` | Explain why a quest is (not) suggested |
+| `/qk why <quest id>` | Explain whether a quest can be taken and is in your route, and if not, why |
 | `/qk status` | What the addon sees right now |
 | `/qk debug` | Debug messages on or off |
+
+The first few are also written in the chat when you log in; turn that off with *Message at login* in the options.
+
+**New versions**: addons can't look at the internet, so those who have QuestKompas tell each other which version they run. When somebody in your guild or party has a newer one than you, a line in the chat says so, once per login. For this your version number, and nothing else, is sent to your guild when you log in and to your party when you join one. *Tell me about new versions* in the options turns it off both ways.
 
 The Danish command names from earlier versions (`/qk rute`, `/qk pil`, ...) and `/qk diary` still work.
 

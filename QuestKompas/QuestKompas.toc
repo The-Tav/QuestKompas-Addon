@@ -2,7 +2,7 @@
 ## Title: QuestKompas
 ## Notes: Plans your leveling route: the next quests to pick up, do and turn in, with an arrow that shows the way. Uses QuestieDB.
 ## Author: The-Tav
-## Version: 1.7.1
+## Version: 1.8.0
 ## Category: Quests
 ## X-License: GPL-3.0-or-later
 ## IconTexture: Interface\Icons\INV_Misc_Map02
@@ -23,7 +23,9 @@ Core\Settings.lua
 Data\Database.lua
 Data\ForeverSupplement.lua
 Data\Transports.lua
+Data\Tips.lua
 Data\Zones.lua
+Data\FlightPoints.lua
 Data\Locations.lua
 Data\Offers.lua
 Data\QuestPins.lua
@@ -39,14 +41,22 @@ Logic\Movement.lua
 Logic\Farming.lua
 Logic\Learning.lua
 Logic\Paths.lua
+Logic\Land.lua
+Logic\Slopes.lua
+Logic\Ledges.lua
 Logic\WalkMaps.lua
 Logic\Trail.lua
 Logic\Services.lua
 Logic\Hearth.lua
 Logic\Diary.lua
+Logic\QuestItems.lua
+Logic\Merchant.lua
+Logic\QuestDialog.lua
 Logic\Town.lua
 Logic\Dungeons.lua
 Logic\Group.lua
+Logic\Updates.lua
+Logic\Nearby.lua
 Logic\Planner.lua
 Logic\Report.lua
 
@@ -58,6 +68,7 @@ UI\Themes\Pixel.lua
 UI\Themes\Faction.lua
 UI\Steps.lua
 UI\Waypoint.lua
+UI\BagMarks.lua
 UI\Notices.lua
 UI\MainFrame.lua
 UI\DiaryFrame.lua

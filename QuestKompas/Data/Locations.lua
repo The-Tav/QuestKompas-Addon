@@ -23,7 +23,8 @@ end
 ---@param spawns table?
 ---@param out table list to append to
 ---@param label string? shown to the player, e.g. an NPC name
-local function appendSpawns(spawns, out, label)
+---@param height number? world yards, only known where it matters (ns.Tips)
+local function appendSpawns(spawns, out, label, height)
     if not spawns then
         return out
     end
@@ -38,7 +39,7 @@ local function appendSpawns(spawns, out, label)
                     if continent then
                         out[#out + 1] = {
                             uiMapId = uiMapId, x = x, y = y,
-                            continent = continent, wx = wx, wy = wy,
+                            continent = continent, wx = wx, wy = wy, wz = height,
                             label = label,
                         }
                     end
@@ -71,7 +72,8 @@ end
 function Locations.ForNpc(npcId)
     local points = cache.npc[npcId]
     if not points then
-        points = sample(appendSpawns(ns.Database.NpcSpawns(npcId), {}, ns.Database.NpcName(npcId)))
+        points = sample(appendSpawns(ns.Database.NpcSpawns(npcId), {}, ns.Database.NpcName(npcId),
+            ns.Tips.NPCS[npcId]))
         cache.npc[npcId] = points
     end
     return points
@@ -81,7 +83,8 @@ end
 function Locations.ForObject(objectId)
     local points = cache.object[objectId]
     if not points then
-        points = sample(appendSpawns(ns.Database.ObjectSpawns(objectId), {}, ns.Database.ObjectName(objectId)))
+        points = sample(appendSpawns(ns.Database.ObjectSpawns(objectId), {}, ns.Database.ObjectName(objectId),
+            ns.Tips.OBJECTS[objectId]))
         cache.object[objectId] = points
     end
     return points

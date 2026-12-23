@@ -722,10 +722,67 @@ function Route.Summarize(start, route)
     return { stops = route, seconds = seconds, xp = xp, earns = earns, quests = count }
 end
 
---- Adds errands that earn no XP, such as learning a flight path, where the detour to them is
---- within their budget of seconds. Cheapest detours first; each is one extra stop.
+local function isWithin(start, point, yards)
+    return point.continent == start.continent and Util.Distance(point.wx, point.wy, start.wx, start.wy) <= yards
+end
+
+--- How many stops the route makes within so many yards of the start before it leaves.
+local function stopsHere(start, route, yards)
+    local count = 0
+    while route[count + 1] and isWithin(start, route[count + 1].point, yards) do
+        count = count + 1
+    end
+    return count
+end
+
+--- Where in the route a visit adds the least time, and how many seconds that is.
+---@param last number the last position to try
+---@param late boolean? where it costs the same, come last: after what is handed in at the same spot
+local function cheapestPosition(start, route, point, last, late)
+    local bestPosition, bestDelta
+    for position = 1, last do
+        local previous = position > 1 and route[position - 1].point or start
+        local nextStop = route[position]
+        local delta = travel(previous, point) + Route.WORK_SECONDS.pickup
+        if nextStop then
+            delta = delta + travel(point, nextStop.point) - travel(previous, nextStop.point)
+        end
+        if not bestDelta or delta < bestDelta or late and delta < bestDelta + 0.01 then
+            bestPosition, bestDelta = position, delta
+        end
+    end
+    return bestPosition, bestDelta
+end
+
+--- Quests the route picks up near the start, but only when it comes back there, are picked up before
+--- it leaves. That costs next to nothing, and the plan will have changed before it comes back.
 ---@param plan table from Route.Plan
----@param errands table[] { key, point, budget, action }
+---@param yards number
+---@param room number how many more quests there is room for in the log
+---@param options table? { travel = fun(a, b) }
+---@return table plan
+function Route.PickUpHere(start, plan, yards, room, options)
+    travelFunction = options and options.travel
+    local route = copy(plan.stops)
+    for index = 1, #route do
+        local stop, here = route[index], stopsHere(start, route, yards)
+        if room > 0 and index > here and stop.kind == "pickup" and not stop.quest.after and not stop.quest.needXp
+            and isWithin(start, stop.point, yards) then
+            table.remove(route, index)
+            table.insert(route, (cheapestPosition(start, route, stop.point, here + 1, true)), stop)
+            room = room - 1
+        end
+    end
+    local result = Route.Summarize(start, route)
+    travelFunction = nil
+    return result
+end
+
+--- Adds errands that earn no XP on the route, such as learning a flight path, where the detour to
+--- them is within their budget of seconds. Cheapest detours first; each is one extra stop.
+---@param plan table from Route.Plan
+---@param errands table[] { key, point, budget, action,
+---                         near = number? (only before the route gets this many yards away) }
 ---@param options table? { travel = fun(a, b), yield = fun()?,
 ---                        keep = string? (key the player is heading for) }
 ---@return table plan
@@ -743,16 +800,10 @@ function Route.AddErrands(start, plan, errands, options)
             -- change in the numbers does not turn them around.
             local heading = errand.key == keep
             local budget = heading and errand.budget * Route.ERRAND_SLACK or errand.budget
-            for position = 1, heading and 1 or #route + 1 do
-                local previous = position > 1 and route[position - 1].point or start
-                local nextStop = route[position]
-                local delta = travel(previous, errand.point) + Route.WORK_SECONDS.pickup
-                if nextStop then
-                    delta = delta + travel(errand.point, nextStop.point) - travel(previous, nextStop.point)
-                end
-                if delta <= budget and (not bestDelta or delta < bestDelta) then
-                    bestIndex, bestPosition, bestDelta = index, position, delta
-                end
+            local last = heading and 1 or 1 + (errand.near and stopsHere(start, route, errand.near) or #route)
+            local position, delta = cheapestPosition(start, route, errand.point, last, errand.near ~= nil)
+            if delta <= budget and (not bestDelta or delta < bestDelta) then
+                bestIndex, bestPosition, bestDelta = index, position, delta
             end
         end
         if not bestIndex then

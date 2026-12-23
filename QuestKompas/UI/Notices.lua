@@ -1,5 +1,6 @@
 -- The window's notices: lines that are not steps of the route. Over the step the list of what to do
--- in town, under the stops a dungeon that pays and what the party shares.
+-- in town, under the stops quests right here that the route leaves out, a dungeon that pays and
+-- what the party shares.
 --
 -- Each is a group: an optional heading, then rows with an icon, a title, a second line or a
 -- distance, and a small button to put it away. A click on a row makes it the target.
@@ -147,6 +148,43 @@ function Notices.Town(rows)
         notices[index] = { title = row.title, icon = row.kind, done = row.done == true,
             right = not row.done and L.YARDS:format(Util.FormatNumber(row.entry.distance)) or nil, tooltip = tooltip,
             onClick = not row.done and function() ns.Planner.Pin(row.key) end or nil }
+    end
+    return notices
+end
+
+Notices.NEARBY_ROWS = 2 -- more quests than this share one row
+
+--- Quests right here that the route leaves out, and why.
+---@param entries table[]? from ns.Nearby.List
+---@return table[] notices
+function Notices.Nearby(entries)
+    local Steps = ns.Steps
+    local notices, names, lines = {}, {}, {}
+    local function dismiss()
+        for _, entry in ipairs(entries) do
+            ns.Nearby.Dismiss(entry.questId)
+        end
+        ns.Planner.Tick()
+    end
+    if entries and #entries > Notices.NEARBY_ROWS then
+        for index, entry in ipairs(entries) do
+            names[index] = Steps.Title(entry.action)
+            lines[index] = L.NEARBY_LINE:format(names[index], entry.reason)
+        end
+        notices[1] = { title = L.NEARBY_MORE:format(#entries), icon = "pickup", second = table.concat(names, ", "),
+            tooltip = lines, closable = true, onClose = dismiss }
+        return notices
+    end
+    for index, entry in ipairs(entries or {}) do
+        local action = entry.action
+        notices[index] = { title = Steps.ColoredTitle(action), tooltipTitle = Steps.Title(action), icon = "pickup",
+            second = entry.reason, closable = true,
+            tooltip = { Steps.Sentence(entry, entry.point.uiMapId), entry.reason, (Steps.Xp(action)) },
+            onClick = function() ns.Planner.Pin(entry.key) end,
+            onClose = function()
+                ns.Nearby.Dismiss(entry.questId)
+                ns.Planner.Tick()
+            end }
     end
     return notices
 end

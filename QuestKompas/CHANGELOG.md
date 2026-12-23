@@ -1,6 +1,42 @@
 # Changelog
 
-## Unreleased
+## 1.8.0
+
+### Quests right where you stand (1.8.0)
+- **A quest next to you is no longer passed over in silence.** The route holds up to 28 stops, about half an hour. A quest you hand in farther away than that, like *Word to Ironforge* in the Wetlands, counted for nothing, even when you stood in front of the quest giver. Now it is picked up first when it is worth it, and the step says where you turn it in later.
+- Quests within 100 yards that are not worth it now get a line under the route with the reason, such as *Too hard until level 32* or *Not worth it now, 26 min for 265 XP*. Click it to go there anyway. It has a switch in the options.
+- What the route needs from the quest givers around you is picked up before it leaves, not when it happens to come back.
+- When you talk to someone, the quests they offer count, whatever the quest data says about them.
+- Red quests the game offers on its map are no longer put in the route.
+- `/qk why` also says whether the quest is in your route, and if not, why.
+
+### Flight paths you really have (1.8.0)
+- **No more flights from places you have not learned.** The game tells addons that every flight path is known, also those you never spoke to. So the route could say *fly* from a flight master you had not met, and it never asked you to learn one. Now it only counts what a flight master's own map has shown you.
+- **After updating, open the map at a flight master once.** That one look tells the route about every flight path you have on that continent. Until then it plans on foot and sends you to a flight master on the way. With Shortest Path Forever installed, what that addon has seen counts too.
+- An unlearned flight path right next to you is the next step, before the route leaves.
+
+### Ways one can really walk (1.8.0)
+- **No more routes up a slope you slide down again.** Shortest Path Forever takes any climb up to the game's own limit of 50 degrees, and close to it the ground is often just too steep, as in the gully at the excavation site in the Wetlands. The arrow and the line on the maps now go round such a stretch when there is an easier way, mostly a few percent longer.
+- **Still stuck? It finds another way.** When you keep running and get nowhere for some seconds, that spot is left out and a new way is worked out. The chat says so.
+- **No more swimming under a bridge** to somebody who stands on it out of reach, like Foggy MacKreel at the Thandol Span. The way ends at the nearest dry ground, and the arrow says how far it is from there.
+- **Tips for places that are hard to get to**, one line at the step in the window and in the tooltips. The first are for twelve quests, among them *MacKreel's Moonshine* and *Cortello's Riddle*.
+- In narrow passes and at corners the arrow points at the bend, not across it.
+
+### Bags, merchants, quest givers and one arrow (1.8.0)
+- **What quests need is marked in your bags.** The game only marks its own quest items. Now ordinary things a quest in your log asks for, like cloth and meat, get the same yellow frame, and what a quest within the next 10 levels will ask for gets a grey "!". The tooltip names the quest and how many you have.
+- **Sold by mistake? It is bought back.** When you sell something a quest in your log still needs, or something that begins a quest, it is bought back at once for the same money and the chat says why. Sell it again if you mean it. For what only a later quest needs there is just a line in the chat.
+- **Repair** and **Sell grey items** when you open a merchant. Grey items a quest needs are kept, and so are those in bags you have told the game not to sell junk from.
+- **Accept quests** and **Turn in quests** when you talk to someone. A reward is never chosen for you: when there is more than one to choose from, the window opens at the rewards and waits. Grey and repeatable quests, escorts, quests that turn on PvP, cost money or rule each other out, and those you have hidden, are left to you.
+- These four are off until you turn them on, each by itself: in the options, in the right-click menu under *Quest givers and merchants*, or with `/qk auto`. Hold Shift to skip them once.
+- **One arrow instead of two.** QuestKompas placed a map pin on every step, and both the game and Shortest Path Forever answer a pin with an arrow of their own, the latter with a second route on the map as well. The pin is now off; `/qk waypoint` brings it back. A pin you have placed yourself is never moved or removed, and while Shortest Path Forever leads you to one, our arrow steps aside.
+- Two lines in the chat at login name the version and the most useful commands. Turn them off with *Message at login* in the options.
+- **Told when a new version is out.** An addon can't look at the internet, so those who have QuestKompas tell each other which version they run. When somebody in your guild or party has a newer one, you get one line in the chat at login with where to find it. It starts with this version: older ones neither ask nor answer. Turn it off with *Tell me about new versions* in the options.
+- While the shortest way is being worked out, the arrow says *Finding the shortest way* and the map shows dots. The line and the yards come when the way is known, so a guess no longer looks like the route.
+- The way on the map is drawn as one smooth line, without notches at the corners.
+
+## 1.7.1
+
+The first public version. The sections below tell how it got there.
 
 ### Looks like the game (1.7.1)
 - The window is built like the game's own quest log and quest windows. Quests are written as the game writes them, `[12] Dark Storms` in the colour of their level, with *(Class)* or *(Dungeon)* after the name and what to do in one line under it.
