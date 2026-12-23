@@ -1,0 +1,51 @@
+# QuestKompas
+
+An addon for **World of Warcraft: Forever** that answers one question while you level: *where do I go now?*
+
+It looks at your level, race, class and quest log, plans a leveling route for the most XP per minute, and shows the way with an arrow and a line on the map.
+
+It is new and still being tested, so things will be wrong now and then. Hearing about it helps.
+
+## Download
+
+**[Download the newest version (zip)](https://github.com/The-Tav/QuestKompas-Addon/releases/latest/download/QuestKompas.zip)**
+
+What is new in each version is under [Releases](https://github.com/The-Tav/QuestKompas-Addon/releases).
+
+## Install
+
+1. Close the game.
+2. Unzip the file into your AddOns folder:
+
+   ```
+   World of Warcraft\_forever_\Interface\AddOns\
+   ```
+
+   You should end up with `AddOns\QuestKompas\QuestKompas.toc`. If you get a `QuestKompas` folder inside another one, move the inner one up.
+3. Install [QuestieDB](https://www.curseforge.com/wow/addons/questiedb). It is **required**: it holds the quest data, and QuestKompas does nothing without it.
+4. Optional: install [Shortest Path Forever](https://www.curseforge.com/wow/addons/shortest-path-forever). With it, the arrow follows real walking routes round cliffs and water.
+5. Start the game. The window opens with your next step. If it does not, type `/qk`.
+
+To update, delete the old `QuestKompas` folder and unzip the new one. Your settings are kept.
+
+## Known problems in 1.7.1
+
+- **The route can lead straight through mountains.** Use your own eyes when the arrow points at a cliff. A fix is on the way.
+- **Two arrows on the screen** when Shortest Path Forever is installed, because both addons show one. Type `/qk waypoint` to turn off the waypoint that starts the second arrow. A fix is on the way.
+- Data for the new Forever zones is not complete, so some quests lack a place. Use the **Hide** button on a quest you want to be rid of.
+
+## Good to know
+
+- `/qk options` opens the options, where you can also pick one of five looks.
+- `/qk why <quest id>` explains why a quest is or is not suggested.
+- **In a party with others who have QuestKompas, you all follow one shared route.** This has not been tried between real players yet, so please test it. The addon sends your quest log and progress to your party for this, and to nobody else. You can turn it off in the options.
+
+Every feature and command is described in [the full guide](QuestKompas/README.md).
+
+## Found a bug?
+
+[Open an issue](https://github.com/The-Tav/QuestKompas-Addon/issues), or tell whoever sent you here. Say what you were doing, your level and zone, and add a screenshot if you can.
+
+## License
+
+GPL-3.0-or-later, see [LICENSE](LICENSE). What the addon builds on is listed in [THIRD_PARTY.md](QuestKompas/THIRD_PARTY.md). A fan project, not affiliated with or endorsed by Blizzard Entertainment.

@@ -1,0 +1,72 @@
+## Interface: 16001
+## Title: QuestKompas
+## Notes: Plans your leveling route: the next quests to pick up, do and turn in, with an arrow that shows the way. Uses QuestieDB.
+## Author: The-Tav
+## Version: 1.7.1
+## Category: Quests
+## X-License: GPL-3.0-or-later
+## IconTexture: Interface\Icons\INV_Misc_Map02
+## AddonCompartmentFunc: QuestKompas_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: QuestKompas_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: QuestKompas_OnAddonCompartmentLeave
+## OptionalDeps: QuestieDB, Questie, ShortestPathForever
+## SavedVariables: QuestKompasDB
+## SavedVariablesPerCharacter: QuestKompasCharDB
+## X-QuestieDB-Contract: 6
+
+Core\Init.lua
+Core\Util.lua
+Core\Curve.lua
+Locales\enUS.lua
+Core\Settings.lua
+
+Data\Database.lua
+Data\ForeverSupplement.lua
+Data\Transports.lua
+Data\Zones.lua
+Data\Locations.lua
+Data\Offers.lua
+Data\QuestPins.lua
+
+Logic\Xp.lua
+Logic\Eligibility.lua
+Logic\PlayerState.lua
+Logic\Candidates.lua
+Logic\Scoring.lua
+Logic\Travel.lua
+Logic\Route.lua
+Logic\Movement.lua
+Logic\Farming.lua
+Logic\Learning.lua
+Logic\Paths.lua
+Logic\WalkMaps.lua
+Logic\Trail.lua
+Logic\Services.lua
+Logic\Hearth.lua
+Logic\Diary.lua
+Logic\Town.lua
+Logic\Dungeons.lua
+Logic\Group.lua
+Logic\Planner.lua
+Logic\Report.lua
+
+UI\Theme.lua
+UI\Themes\Classic.lua
+UI\Themes\Parchment.lua
+UI\Themes\Tracker.lua
+UI\Themes\Pixel.lua
+UI\Themes\Faction.lua
+UI\Steps.lua
+UI\Waypoint.lua
+UI\Notices.lua
+UI\MainFrame.lua
+UI\DiaryFrame.lua
+UI\LevelUp.lua
+UI\Arrow.lua
+UI\MapButton.lua
+UI\MapRoute.lua
+UI\MinimapRoute.lua
+UI\Options.lua
+
+Core\Commands.lua
+Core\Events.lua

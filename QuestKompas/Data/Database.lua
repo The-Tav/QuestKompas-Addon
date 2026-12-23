@@ -1,0 +1,435 @@
+-- The only file that talks to QuestieDB. Everything else reads quest facts through this
+-- adapter, which keeps the dependency in one place and lets the tests swap in fake data.
+-- QuestieDB semantics worth remembering (docs/api.md "Nil and empty semantics"):
+--   * numeric fields read 0, never nil, for a quest that exists
+--   * empty tables read nil, except startedBy, finishedBy and objectives, which read {}
+--   * every table read is a fresh copy we own
+
+local _, ns = ...
+local Database = ns.NewModule("Database")
+
+local QUEST_FIELDS = {
+    "name", "startedBy", "finishedBy", "requiredLevel", "questLevel", "requiredRaces",
+    "requiredClasses", "objectives", "triggerEnd", "preQuestGroup", "preQuestSingle",
+    "exclusiveTo", "nextQuestInChain", "parentQuest", "breadcrumbForQuestId", "breadcrumbs",
+    "disabledByQuest", "availableUntilCompleted", "availableStartingWith", "requiredSkill",
+    "requiredMinRep", "requiredSpell", "requiredSpecialization", "requiredMaxLevel",
+    "specialFlags", "extraObjectives", "requiredRanks", "childQuests", "zoneOrSort",
+}
+
+local questCache = {}
+local nameCache = { Npc = {}, Object = {}, Item = {} }
+local xpTable
+
+local function lib()
+    return ns.LibQuestieDB
+end
+
+function Database.IsReady()
+    return lib() ~= nil
+end
+
+--- Drops everything cached from QuestieDB, for example after another addon published corrections.
+function Database.InvalidateCache()
+    wipe(questCache)
+    for _, cache in pairs(nameCache) do
+        wipe(cache)
+    end
+    xpTable = nil
+end
+
+---@return number[] ascending quest ids, shared and read-only
+function Database.AllQuestIds()
+    return lib().Quest.GetAllIds()
+end
+
+---@param questId number
+---@return boolean
+function Database.QuestExists(questId)
+    return lib().Quest.Exists(questId) == true
+end
+
+--- Cheap single-field reads used to pre-filter thousands of quests before building full records.
+function Database.QuestRequiredLevel(questId)
+    return lib().Quest.requiredLevel(questId)
+end
+
+function Database.QuestLevel(questId)
+    return lib().Quest.questLevel(questId)
+end
+
+---@return number mask 0 for a quest every class can take
+function Database.QuestClasses(questId)
+    local classes = lib().Quest.requiredClasses
+    return classes and classes(questId) or 0
+end
+
+--- Full record of the fields QuestKompas uses, cached for the session.
+---@param questId number
+---@return table? record keyed by field name, nil for an unknown quest
+function Database.Quest(questId)
+    local cached = questCache[questId]
+    if cached ~= nil then
+        return cached or nil
+    end
+    local values = lib().Quest.GetAll(questId, QUEST_FIELDS)
+    if not values then
+        questCache[questId] = false
+        return nil
+    end
+    local record = { id = questId }
+    for index = 1, #QUEST_FIELDS do
+        record[QUEST_FIELDS[index]] = values[index]
+    end
+    questCache[questId] = record
+    return record
+end
+
+local function cachedName(entity, id)
+    local cache = nameCache[entity]
+    local name = cache[id]
+    if name == nil then
+        name = lib()[entity].name(id) or false
+        cache[id] = name
+    end
+    return name or nil
+end
+
+function Database.NpcName(npcId)
+    return cachedName("Npc", npcId)
+end
+
+function Database.ObjectName(objectId)
+    return cachedName("Object", objectId)
+end
+
+function Database.ItemName(itemId)
+    return cachedName("Item", itemId)
+end
+
+---@return table<number, number[][]>? spawns grouped by AreaID, coordinates 0-100
+function Database.NpcSpawns(npcId)
+    return lib().Npc.spawns(npcId)
+end
+
+local ELITE_RANKS = { [1] = true, [2] = true, [3] = true } -- elite, rare elite, boss
+
+---@return boolean
+function Database.NpcIsElite(npcId)
+    local npc = lib().Npc
+    return npc.rank ~= nil and ELITE_RANKS[npc.rank(npcId)] == true
+end
+
+--- Middle of the creature's level range, nil when unknown.
+---@return number?
+function Database.NpcLevel(npcId)
+    local npc = lib().Npc
+    local low = npc.minLevel and npc.minLevel(npcId) or 0
+    local high = npc.maxLevel and npc.maxLevel(npcId) or 0
+    if low <= 0 then
+        return high > 0 and high or nil
+    end
+    return high > low and (low + high) / 2 or low
+end
+
+-- Faction templates of animals and the like that both factions' data calls friendly, because they
+-- do not attack first. They can be fought and give XP. Critters (31, 188, 190) do not.
+local NEUTRAL_CREATURES = { [7] = true, [15] = true, [32] = true, [189] = true, [1094] = true }
+
+--- Creatures anyone can fight, for ns.Farming: no friends of a faction, nobody to talk to and no
+--- critters. Reads every NPC once, so call it from a coroutine and pass `yield`.
+---@param yield fun()?
+---@return table[] creatures { id, level, elite }
+function Database.Creatures(yield)
+    local npc = lib().Npc
+    if not (npc.GetAllIds and npc.factionID and npc.npcFlags) then
+        return {}
+    end
+    local found = {}
+    for _, npcId in ipairs(npc.GetAllIds()) do
+        if yield then
+            yield()
+        end
+        local friendly = npc.friendlyToFaction(npcId)
+        if (not friendly or (friendly == "AH" and NEUTRAL_CREATURES[npc.factionID(npcId)]))
+            and (npc.npcFlags(npcId) or 0) == 0 then
+            local level = Database.NpcLevel(npcId)
+            if level then
+                found[#found + 1] = { id = npcId, level = level, elite = Database.NpcIsElite(npcId) }
+            end
+        end
+    end
+    return found
+end
+
+-- Supplies by what every vendor of the kind has: whoever sells one of these sells the kind.
+local SUPPLIES = {
+    -- Bread, meat, fish, cheese, fruit and mushrooms, from the first level to the last.
+    food = { 4540, 4541, 4542, 4544, 4601, 8950, 117, 2287, 3770, 3771, 4599, 8952, 787, 4592, 4593, 4594, 414, 422,
+        1707, 2070, 3927, 8932, 4536, 4537, 4538, 4539, 4602, 8953, 4604, 4605, 4606, 4607, 4608, 8948 },
+    drink = { 159, 1179, 1205, 1708, 1645, 8766 },
+    arrows = { 2512, 2515, 3030, 11285 },
+    shots = { 2516, 2519, 3033, 11284 },
+}
+
+--- Who sells each kind of supplies, from the vendors QuestieDB lists for the items.
+---@return table<number, table<string, boolean>> kinds by npcId
+local function supplyVendors(item, yield)
+    local sells = {}
+    for kind, itemIds in pairs(item and item.vendors and SUPPLIES or {}) do
+        for _, itemId in ipairs(itemIds) do
+            yield()
+            for _, npcId in pairs(item.vendors(itemId) or {}) do
+                sells[npcId] = sells[npcId] or {}
+                sells[npcId][kind] = true
+            end
+        end
+    end
+    return sells
+end
+
+--- NPCs the player's faction can use, by service: innkeeper, trainer (of the player's class),
+--- vendor, repair, food, drink, arrows and shots. Reads every NPC once, so call it from a coroutine
+--- and pass `yield`.
+---@param factionLetter string "A" | "H"
+---@param classToken string? English class token, e.g. "WARRIOR"
+---@param yield fun()?
+---@return table<string, number[]> npcIds by service
+function Database.ServiceNpcs(factionLetter, classToken, yield)
+    local library = lib()
+    local flags = library.Enum and library.Enum.npcFlags
+    local npc = library.Npc
+    local found = { innkeeper = {}, trainer = {}, vendor = {}, repair = {}, food = {}, drink = {}, arrows = {},
+        shots = {} }
+    if not flags or not npc.GetAllIds then
+        return found
+    end
+    yield = yield or function() end
+    local sells = supplyVendors(library.Item, yield)
+    -- "WARRIOR" is a "Warrior Trainer". Titles are QuestieDB's English ones.
+    local trainerTitle = classToken and classToken:sub(1, 1) .. classToken:sub(2):lower() .. " Trainer"
+    local function add(service, npcId)
+        found[service][#found[service] + 1] = npcId
+    end
+    for _, npcId in ipairs(npc.GetAllIds()) do
+        yield()
+        local has = npc.npcFlags(npcId) or 0
+        if has > 0 then
+            local function is(flag)
+                return flag ~= nil and ns.Util.HasFlag(has, flag)
+            end
+            local friendly = npc.friendlyToFaction(npcId)
+            if not friendly or friendly == "AH" or friendly == factionLetter then
+                local innkeeper, trainer = is(flags.INNKEEPER), is(flags.TRAINER)
+                local title = (innkeeper or trainer) and npc.GetRaw and npc.GetRaw(npcId, "subName") or nil
+                -- A few stable masters and quartermasters carry the innkeeper's flag by mistake.
+                if innkeeper and (not title or title:find("Innkeeper", 1, true)) then
+                    add("innkeeper", npcId)
+                end
+                if friendly then -- an NPC nobody is said to be friends with may be an enemy
+                    if is(flags.VENDOR) then
+                        add("vendor", npcId)
+                    end
+                    for kind in pairs(sells[npcId] or {}) do
+                        add(kind, npcId)
+                    end
+                    if is(flags.REPAIR) then
+                        add("repair", npcId)
+                    end
+                    if trainer and title and title == trainerTitle then
+                        add("trainer", npcId)
+                    end
+                end
+            end
+        end
+    end
+    return found
+end
+
+function Database.ObjectSpawns(objectId)
+    return lib().Object.spawns(objectId)
+end
+
+---@return number[]? npcIds, number[]? objectIds
+function Database.ItemSources(itemId)
+    local item = lib().Item
+    return item.npcDrops(itemId), item.objectDrops(itemId)
+end
+
+--- Base quest XP as recorded by QuestieDB's support data: level the value is for, and XP.
+---@return number? questLevel, number? xp
+function Database.QuestXP(questId)
+    if xpTable == nil then
+        local support = lib().Support and lib().Support.Get("QuestXP")
+        xpTable = support and support.db or false
+    end
+    local row = xpTable and xpTable[questId]
+    if row then
+        return row[1], row[2]
+    end
+end
+
+--- Raw zone support data (Lua source strings, see Data\Zones.lua).
+function Database.ZoneSupport()
+    return lib().Support and lib().Support.Get("ZoneDB")
+end
+
+--- The bitmask of all classes, for telling a class quest from one that merely lists every class.
+function Database.AllClassesMask()
+    local classes = lib().Enum and lib().Enum.classKeys
+    return classes and classes.ALL_CLASSES
+end
+
+function Database.RaceMask(raceId)
+    local masks = lib().Enum and lib().Enum.raceMaskById
+    return masks and masks[raceId]
+end
+
+-- Forever supplement --------------------------------------------------------------------
+-- QuestKompas ships its own data for gaps in QuestieDB's Forever data (Data\ForeverSupplement.lua).
+-- It is published as a QuestieDB correction owned by this addon, so every reader, including
+-- Questie, sees the same values. Only fields QuestieDB leaves empty are written, and only
+-- entries whose status is trusted, so a later QuestieDB release that fills a gap always wins.
+
+Database.SUPPLEMENT_SLOT = "ForeverSupplement"
+--- Statuses that are applied. "unsure" entries stay in the data file for review only.
+Database.SUPPLEMENT_TRUSTED = { confirmed = true, probable = true }
+
+--- What the last ApplySupplement call wrote, per datatype, plus the source notes per quest.
+Database.supplementApplied = { Quest = 0, Npc = 0, Object = 0, Item = 0 }
+
+local function hasEntries(value)
+    if type(value) ~= "table" then
+        return false
+    end
+    for _, inner in pairs(value) do
+        if type(inner) ~= "table" or next(inner) ~= nil then
+            return true
+        end
+    end
+    return false
+end
+
+local function isMissing(value)
+    return value == nil or value == 0 or (type(value) == "table" and not hasEntries(value))
+end
+
+local function questGivers(givers)
+    return { givers.npc, givers.object, givers.item }
+end
+
+local function objectiveGroups(objectives)
+    return { objectives.npc, objectives.object, objectives.item, nil, objectives.killCredit }
+end
+
+-- Field name in the supplement -> converter to QuestieDB's shape (identity when absent).
+local QUEST_SUPPLEMENT_FIELDS = {
+    startedBy = questGivers,
+    finishedBy = questGivers,
+    requiredLevel = false,
+    questLevel = false,
+    objectives = objectiveGroups,
+    triggerEnd = false,
+    preQuestSingle = false,
+    nextQuestInChain = false,
+}
+
+local function trusted(entry, field)
+    local status = entry.status
+    if type(status) == "table" then
+        status = status[field]
+    end
+    return Database.SUPPLEMENT_TRUSTED[status] == true
+end
+
+local function questRows(quests)
+    local library = lib()
+    local keys = library.Meta.Quest.keys
+    local rows, count = {}, 0
+    for questId, entry in pairs(quests) do
+        local row
+        for field, convert in pairs(QUEST_SUPPLEMENT_FIELDS) do
+            local value = entry[field]
+            if value ~= nil and trusted(entry, field) and isMissing(library.Quest[field](questId)) then
+                row = row or {}
+                row[keys[field]] = convert and convert(value) or value
+            end
+        end
+        if row then
+            if not library.Quest.Exists(questId) and entry.name then
+                row[keys.name] = entry.name
+            end
+            rows[questId] = row
+            count = count + 1
+        end
+    end
+    return rows, count
+end
+
+local function spawnRows(entity, entries)
+    local library = lib()
+    local accessor = library[entity]
+    local keys = library.Meta[entity].keys
+    local rows, count = {}, 0
+    for id, entry in pairs(entries) do
+        if trusted(entry, "spawns") and entry.zone and entry.coords and isMissing(accessor.spawns(id)) then
+            local row = {
+                [keys.spawns] = { [entry.zone] = entry.coords },
+                [keys.zoneID] = entry.zone,
+            }
+            if not accessor.Exists(id) and entry.name then
+                row[keys.name] = entry.name
+            end
+            rows[id] = row
+            count = count + 1
+        end
+    end
+    return rows, count
+end
+
+local function itemRows(items)
+    local library = lib()
+    local keys = library.Meta.Item.keys
+    local rows, count = {}, 0
+    for id, entry in pairs(items) do
+        local row
+        for _, field in ipairs({ "npcDrops", "objectDrops" }) do
+            if entry[field] and trusted(entry, field) and isMissing(library.Item[field](id)) then
+                row = row or {}
+                row[keys[field]] = entry[field]
+            end
+        end
+        if row then
+            if not library.Item.Exists(id) and entry.name then
+                row[keys.name] = entry.name
+            end
+            rows[id] = row
+            count = count + 1
+        end
+    end
+    return rows, count
+end
+
+--- Publishes the trusted supplement entries QuestieDB does not already cover.
+---@param supplement table { quests = {}, npcs = {}, objects = {}, items = {} }
+---@return boolean applied false when this QuestieDB cannot take corrections
+function Database.ApplySupplement(supplement)
+    local library = lib()
+    if not (library and library.GetRegistrar and library.Meta) then
+        return false
+    end
+    local registrar = library.GetRegistrar(ns.name)
+    local applied = Database.supplementApplied
+    local function publish(datatype, rows, count)
+        applied[datatype] = count
+        -- An empty slot is removed, so nothing stale lingers after QuestieDB catches up.
+        registrar.Set(datatype, Database.SUPPLEMENT_SLOT, count > 0 and rows or nil)
+    end
+    -- Entities first, so quests that point at them resolve on the first read.
+    publish("Npc", spawnRows("Npc", supplement.npcs or {}))
+    publish("Object", spawnRows("Object", supplement.objects or {}))
+    publish("Item", itemRows(supplement.items or {}))
+    publish("Quest", questRows(supplement.quests or {}))
+    Database.InvalidateCache()
+    return true
+end

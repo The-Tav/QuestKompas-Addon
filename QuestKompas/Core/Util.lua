@@ -1,0 +1,108 @@
+-- Small pure helpers shared by every module. No WoW API calls here, so tests can load it as is.
+
+local _, ns = ...
+local Util = ns.NewModule("Util")
+
+local floor, sqrt = math.floor, math.sqrt
+
+--- Tests one flag in a bitmask with arithmetic instead of bit.band.
+--- QuestieDB race masks exceed 32 bits (Skyborne uses bits 32 and 33), where bit.band breaks.
+---@param mask number
+---@param flag number a power of two
+---@return boolean
+function Util.HasFlag(mask, flag)
+    if not mask or mask == 0 or not flag or flag <= 0 then
+        return false
+    end
+    return (mask % (2 * flag)) >= flag
+end
+
+--- A requirement mask of 0 or nil means "everyone".
+---@param requiredMask number?
+---@param playerFlag number?
+---@return boolean
+function Util.MatchesMask(requiredMask, playerFlag)
+    if not requiredMask or requiredMask == 0 then
+        return true
+    end
+    if not playerFlag then
+        return false
+    end
+    return Util.HasFlag(requiredMask, playerFlag)
+end
+
+---@param list table?
+---@return table<any, boolean>
+function Util.ToSet(list)
+    local set = {}
+    if list then
+        for i = 1, #list do
+            set[list[i]] = true
+        end
+    end
+    return set
+end
+
+---@return number
+function Util.Distance(x1, y1, x2, y2)
+    local dx, dy = x1 - x2, y1 - y2
+    return sqrt(dx * dx + dy * dy)
+end
+
+--- Gives a sentence its first capital, also behind a colour code.
+---@param text string
+---@return string
+function Util.Capitalize(text)
+    local code, rest = text:match("^(|c%x%x%x%x%x%x%x%x)(.*)$")
+    rest = rest or text
+    return (code or "") .. rest:sub(1, 1):upper() .. rest:sub(2)
+end
+
+--- Formats an integer with thousands separators, as English writes them: 12500 -> "12,500".
+---@param value number
+---@return string
+function Util.FormatNumber(value)
+    local text = tostring(floor((value or 0) + 0.5))
+    local sign, digits = text:match("^(-?)(%d+)$")
+    if not digits then
+        return text
+    end
+    local formatted = digits:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+    if formatted:sub(1, 1) == "," then
+        formatted = formatted:sub(2)
+    end
+    return sign .. formatted
+end
+
+--- Case-insensitive plain substring test, used to match quest log objective text to database names.
+---@param haystack string?
+---@param needle string?
+---@return boolean
+function Util.ContainsIgnoreCase(haystack, needle)
+    if not haystack or not needle or needle == "" then
+        return false
+    end
+    return haystack:lower():find(needle:lower(), 1, true) ~= nil
+end
+
+---@param t table?
+---@return number
+function Util.Count(t)
+    local n = 0
+    if t then
+        for _ in pairs(t) do
+            n = n + 1
+        end
+    end
+    return n
+end
+
+function Util.Print(message)
+    print("|cff4fc3f7QuestKompas|r: " .. tostring(message))
+end
+
+function Util.Debug(message)
+    if ns.Settings and ns.Settings.Get("debug") then
+        print("|cff888888QuestKompas debug|r: " .. tostring(message))
+    end
+end

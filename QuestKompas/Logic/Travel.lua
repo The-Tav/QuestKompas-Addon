@@ -1,0 +1,209 @@
+-- Travel time between two points: on foot, or by flight path when the player knows a flight
+-- point near both ends and that is faster. Pure: the flight points come in as a list, so the
+-- tests can check it without a game client.
+--
+-- Flight paths in the game bend through other flight points, so the straight line is scaled by
+-- PATH_FACTOR. The flight speed is learned (ns.Learning) and starts from an estimate.
+
+local _, ns = ...
+local Travel = ns.NewModule("Travel")
+
+local Util = ns.Util
+
+Travel.PATH_FACTOR = 1.25
+Travel.OVERHEAD = 20 -- seconds: talk to the flight master, take off, land
+Travel.FLY_SPEED = 25 -- yards per second until measured
+Travel.HEARTH_SECONDS = 25 -- cast and loading screen
+-- Boats, zeppelins and the tram (Data/Transports.lua). Timings marked unsure there are not used;
+-- these estimates stand in for them.
+Travel.TRANSPORT_RIDE = 120       -- seconds aboard per leg
+Travel.TRANSPORT_WAIT = 180       -- average seconds at the dock
+Travel.TRANSPORT_MIN_SECONDS = 240 -- shorter trips never need a boat; skips the work for them
+
+--- Zone maps that lie on an island of their own. Their world coordinates are on the continent's
+--- grid, so a straight line would lead over the open sea; only a boat, a flight or the
+--- Hearthstone goes there.
+Travel.ISLANDS = {
+    [1438] = "Teldrassil", [1457] = "Teldrassil", -- Teldrassil and Darnassus
+    [2521] = "Zephras Isle",
+}
+
+--- Can you get from a to b on foot?
+---@return boolean
+function Travel.SameLand(a, b)
+    return a.continent == b.continent and Travel.ISLANDS[a.uiMapId] == Travel.ISLANDS[b.uiMapId]
+end
+
+local TRUSTED = { confirmed = true, probable = true }
+
+local function trusted(route, field)
+    local status = route.status
+    if type(status) == "table" then
+        status = status[field]
+    end
+    return TRUSTED[status] == true
+end
+
+--- One-hop transport connections a character of `faction` can use, between world points.
+--- Routes whose faction or docks are unsure are left out.
+---@param routes table[] Data/Transports.lua routes
+---@param faction string "Alliance" | "Horde"
+---@param toWorld fun(uiMapId, x, y): continent, wx, wy
+---@return table[] edges { from, to, seconds, kind, id }
+function Travel.TransportEdges(routes, faction, toWorld)
+    local edges = {}
+    for _, route in ipairs(routes or {}) do
+        local usable = (route.faction == "Both" or route.faction == faction) and trusted(route, "faction")
+        local docks = {}
+        for index, stop in ipairs(route.stops or {}) do
+            local continent, wx, wy
+            if TRUSTED[stop.status] then
+                continent, wx, wy = toWorld(stop.uiMapId, stop.x, stop.y)
+            end
+            if not continent then
+                usable = false
+                break
+            end
+            docks[index] = { name = stop.name, continent = continent, wx = wx, wy = wy,
+                uiMapId = stop.uiMapId, x = stop.x, y = stop.y }
+        end
+        if usable and #docks >= 2 then
+            local legs = route.legs or {}
+            local legsTrusted = trusted(route, "legs")
+            local wait = trusted(route, "interval") and route.interval and route.interval / 2 or Travel.TRANSPORT_WAIT
+            local function leg(i)
+                return legsTrusted and legs[i] or Travel.TRANSPORT_RIDE
+            end
+            local count = #docks
+            if route.loop then
+                -- Stay aboard from any stop to any later stop around the loop.
+                for i = 1, count do
+                    local ride = 0
+                    for step = 1, count - 1 do
+                        ride = ride + leg((i + step - 2) % count + 1)
+                        local j = (i + step - 1) % count + 1
+                        edges[#edges + 1] = { from = docks[i], to = docks[j], seconds = wait + ride,
+                            kind = route.kind, id = route.id }
+                    end
+                end
+            else
+                edges[#edges + 1] = { from = docks[1], to = docks[2], seconds = wait + leg(1),
+                    kind = route.kind, id = route.id }
+                edges[#edges + 1] = { from = docks[2], to = docks[1], seconds = wait + leg(2),
+                    kind = route.kind, id = route.id }
+            end
+        end
+    end
+    return edges
+end
+
+---@param nodes table[] known flight points { name, continent, wx, wy, uiMapId }
+---@param runSpeed number yards per second on foot
+---@param flySpeed number? yards per second on a flight path
+---@param hearth table? { point, from, name }: the Hearthstone, usable from `from` only (once)
+---@param edges table[]? transport connections from Travel.TransportEdges
+---@return fun(a: table, b: table): number, table? seconds, and how: { from, to } (flight path),
+---        { hearth, name } or { transport = kind, from, to } (boat, zeppelin, tram)
+function Travel.New(nodes, runSpeed, flySpeed, hearth, edges)
+    flySpeed = flySpeed or Travel.FLY_SPEED
+    -- Planning asks for the same pairs thousands of times. The caches live as long as this
+    -- function, one plan, so they need no weak keys (which make garbage collection stutter).
+    local nearestCache, flights = {}, {}
+
+    local function nearestNode(point)
+        local cached = nearestCache[point]
+        if cached ~= nil then
+            return cached or nil
+        end
+        local best, bestDistance
+        for i = 1, #nodes do
+            local node = nodes[i]
+            if Travel.SameLand(node, point) then
+                local distance = Util.Distance(node.wx, node.wy, point.wx, point.wy)
+                if not bestDistance or distance < bestDistance then
+                    best, bestDistance = node, distance
+                end
+            end
+        end
+        nearestCache[point] = best and { node = best, distance = bestDistance } or false
+        return nearestCache[point] or nil
+    end
+
+    local function flightBetween(from, to)
+        local byFrom = flights[from]
+        if not byFrom then
+            byFrom = {}
+            flights[from] = byFrom
+        end
+        local flight = byFrom[to]
+        if not flight then
+            flight = { from = from, to = to }
+            byFrom[to] = flight
+        end
+        return flight
+    end
+
+    local function direct(a, b)
+        if a.continent ~= b.continent then
+            return math.huge
+        end
+        local walk = Travel.SameLand(a, b) and Util.Distance(a.wx, a.wy, b.wx, b.wy) / runSpeed or math.huge
+        if walk <= Travel.OVERHEAD * 2 or #nodes < 2 then
+            return walk
+        end
+        local fromA, toB = nearestNode(a), nearestNode(b)
+        if not fromA or not toB or fromA.node == toB.node then
+            return walk
+        end
+        local flight = Util.Distance(fromA.node.wx, fromA.node.wy, toB.node.wx, toB.node.wy) * Travel.PATH_FACTOR
+        local viaFlight = fromA.distance / runSpeed + Travel.OVERHEAD + flight / flySpeed + toB.distance / runSpeed
+        if viaFlight < walk then
+            return viaFlight, flightBetween(fromA.node, toB.node)
+        end
+        return walk
+    end
+
+    local transportCache = {}
+
+    --- The best single boat, zeppelin or tram ride between a and b, when there is one.
+    local function viaTransport(a, b)
+        local byB = transportCache[a]
+        if not byB then
+            byB = {}
+            transportCache[a] = byB
+        end
+        local cached = byB[b]
+        if cached then
+            return cached[1], cached[2]
+        end
+        local best, how = math.huge, nil
+        for i = 1, #edges do
+            local edge = edges[i]
+            if edge.from.continent == a.continent and edge.to.continent == b.continent then
+                local seconds = direct(a, edge.from) + edge.seconds + direct(edge.to, b)
+                if seconds < best then
+                    best, how = seconds, { transport = edge.kind, from = edge.from, to = edge.to }
+                end
+            end
+        end
+        byB[b] = { best, how }
+        return best, how
+    end
+
+    return function(a, b)
+        local seconds, flight = direct(a, b)
+        if edges and #edges > 0 and seconds >= Travel.TRANSPORT_MIN_SECONDS then
+            local byBoat, how = viaTransport(a, b)
+            if byBoat < seconds then
+                seconds, flight = byBoat, how
+            end
+        end
+        if hearth and a == hearth.from then
+            local viaHearth = Travel.HEARTH_SECONDS + direct(hearth.point, b)
+            if viaHearth < seconds then
+                return viaHearth, { hearth = hearth.point, name = hearth.name }
+            end
+        end
+        return seconds, flight
+    end
+end

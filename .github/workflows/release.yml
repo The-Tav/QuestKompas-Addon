@@ -1,0 +1,35 @@
+# Makes a GitHub release when main gets a new version: reads the version from the TOC, and if it
+# has no release yet, zips the QuestKompas folder and publishes it with release-notes/<version>.md.
+# The zip always has the same name, so releases/latest/download/QuestKompas.zip never changes.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Publish the version in the TOC
+        run: |
+          version=$(sed -n 's/^## Version: *//p' QuestKompas/QuestKompas.toc | tr -d '\r')
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$version' is not a finished version"; exit 1
+          fi
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "$version is already released"; exit 0
+          fi
+          zip -qr QuestKompas.zip QuestKompas
+          gh release create "$version" QuestKompas.zip --target "$GITHUB_SHA" --latest \
+            --title "QuestKompas $version" --notes-file "release-notes/$version.md"
