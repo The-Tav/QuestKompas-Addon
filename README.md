@@ -26,7 +26,7 @@ Previews, drawn from the addon's own code and the game's art:
 
 | | |
 | --- | --- |
-| ![The world map with the route and a number on every stop](images/map.png) | ![The window and the menu that opens with a right-click](images/menu.png) |
+| ![The world map with the route and a number on every stop](images/map.jpg) | ![The window and the menu that opens with a right-click](images/menu.png) |
 | ![The start window: language, theme, play style and what the addon may do by itself](images/start-window.png) | ![The five themes](images/themes.png) |
 | ![The flight master's map, the quest item beside the arrow, and the marks in the bags](images/fewer-clicks.png) | ![The list of quests that are not worth doing](images/clean-up.png) |
 | ![Leveling stats, with example numbers](images/leveling-stats.png) | |
