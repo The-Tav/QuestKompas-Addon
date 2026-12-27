@@ -12,14 +12,17 @@ local ACCOUNT_DEFAULTS = {
     framePoint = nil, -- { point, relativePoint, x, y }
     -- Window
     theme = "classic",     -- key of a theme in UI/Themes/
+    language = "game",     -- or one the game does not have, see Core/Language.lua
     locked = false,
     compact = false,
     scale = 1,
     opacity = 0.92,        -- background only; text stays fully readable
     alternatives = 5,      -- rows under "Derefter" / the route
     routeMode = true,      -- plan a route of several quests instead of one step at a time
+    playStyle = "fast",    -- how long to stay in a zone: key of a style in Logic/Style.lua
     farming = true,        -- let the route stop to farm when that pays better than walking on
     classQuests = true,    -- the player's class quests first, also when they pay a little less XP
+    weaponQuests = true,   -- quests that give a better weapon count for that too, see Logic/Weapons.lua
     nearby = true,         -- say which quests here the route leaves out, see Logic/Nearby.lua
     dungeons = true,       -- say when the quests for a dungeon make the trip pay, see Logic/Dungeons.lua
     groupRoute = true,     -- one route with party members who have the addon, see Logic/Group.lua
@@ -32,6 +35,8 @@ local ACCOUNT_DEFAULTS = {
     levelSummary = true,   -- how the level went, at each level-up
     diaryPoint = nil,      -- { point, relativePoint, x, y } of the diary's window
     cleanupPoint = nil,    -- ... and of the window for cleaning up the quest log
+    welcomed = false,      -- the start window was closed by the player, see UI/WelcomeFrame.lua
+    welcomePoint = nil,    -- ... and where it stands
     dungeonRuns = {},      -- measured time per dungeon run, see Logic/Dungeons.lua
     questItems = true,     -- mark what quests need in the bags, see UI/BagMarks.lua
     questItemGuard = true, -- ... and take it back when it is sold, see Logic/Merchant.lua
@@ -79,8 +84,11 @@ local CHARACTER_DEFAULTS = {
     waypoint = {}, -- the waypoint we set, see UI/Waypoint.lua
     flights = {}, -- the flight points the character has, see Data/FlightPoints.lua
     refused = {}, -- quests that were not there when the player asked, see Logic/Refused.lua
+    fights = {},  -- what fighting takes this character, see Logic/Fights.lua
+    timing = {},  -- what steps take against what was reckoned, see Logic/Timing.lua
     headway = {}, -- how the steps in the quest log go against what was reckoned, see Logic/Headway.lua
     cleanup = {}, -- whether it was offered, and the quests dropped, see Logic/Cleanup.lua
+    style = {},   -- the zone the character is working in, see Logic/Style.lua
 }
 
 local account, character
@@ -103,6 +111,9 @@ end
 
 --- Brings SavedVariables from an older version up to date, before the defaults are filled in.
 local function upgrade(savedAccount, savedCharacter)
+    if next(savedAccount) ~= nil and savedAccount.welcomed == nil then
+        savedAccount.welcomed = true -- has used the addon before there was a start window
+    end
     if savedAccount.schema == 1 then
         -- Up to 1.7.1 the automatic waypoint was on for everybody, and with Shortest Path Forever that
         -- gave a second arrow. It stays on only where our own arrow is off.

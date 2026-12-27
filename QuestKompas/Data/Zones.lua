@@ -217,6 +217,15 @@ function Zones.MapName(uiMapId)
     return name
 end
 
+--- What the game calls an area, which can be a dungeon, a town or a zone.
+---@param areaId number
+---@param english string what we call it
+---@return string
+function Zones.AreaName(areaId, english)
+    local name = ns.translated and C_Map.GetAreaInfo and C_Map.GetAreaInfo(areaId)
+    return name and name ~= "" and name or english
+end
+
 local CONTINENT_TYPE, ZONE_TYPE = 2, 3 -- Enum.UIMapType.Continent and Zone
 
 --- The continent map a map belongs to, by walking up the parents.

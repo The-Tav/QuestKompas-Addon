@@ -21,7 +21,7 @@ function LevelUp.Describe(level, record)
     local rate = Diary.RateOf(record)
     local time = L.LEVELUP_TOOK:format(level, Diary.Duration(record.seconds))
     if rate then
-        time = time .. ", " .. L.DIARY_RATE:format(Util.FormatNumber(rate))
+        time = time .. L.COMMA .. L.DIARY_RATE:format(Util.FormatNumber(rate))
     end
     if record.partial then
         return L.LEVELUP_PARTIAL:format(level), ns.DiaryFrame.CountsText(record), nil
@@ -114,7 +114,7 @@ function LevelUp.Announce(level, record)
         return
     end
     local time, counts = LevelUp.Describe(level, record)
-    Util.Print(time .. ", " .. counts)
+    Util.Print(time .. L.COMMA .. counts)
     if InCombatLockdown() then
         waiting = { level = level, record = record }
     else

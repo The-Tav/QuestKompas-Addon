@@ -80,6 +80,14 @@ function Xp.KillBase(playerLevel)
     return 45 + 5 * playerLevel
 end
 
+--- XP from one level to the next, by the Classic rule. Forever's may differ, so use it to compare levels.
+---@param level number
+---@return number
+function Xp.ToNext(level)
+    local more = level <= 28 and 0 or level == 29 and 1 or level == 30 and 3 or level == 31 and 6 or 5 * (level - 30)
+    return (8 * level + more) * Xp.KillBase(level)
+end
+
 --- XP for killing a normal creature, by the Classic rule: a little more for higher levels, less
 --- and in the end nothing for lower ones.
 ---@param creatureLevel number? the player's own level when unknown
@@ -98,30 +106,38 @@ function Xp.ForKill(creatureLevel, playerLevel)
     end
 end
 
--- [creature's level minus the player's] = what a kill takes compared to one at the player's own level, from one
--- fight to the next. Three things add up:
---   * the fight: health and damage grow about 5 % a level, and by Classic's rule spells hit 96, 95, 94, 83, 72, 61
---     and 50 % of the time from the same level to six above;
---   * the rest after it, which follows the damage taken and so grows with the square of that;
---   * dying: about four minutes each time. How often is an assumption: once in 250 kills at the same level, once in
---     40 three levels up, once in 11 five levels up.
-local FIRST, FIGHT_FACTOR = -5, { 0.72, 0.77, 0.82, 0.87, 0.93, 1, 1.1, 1.23, 1.6, 2.15, 2.95, 4.1 }
+-- [creature's level minus the player's] = what a fight and the rest after it take compared to one at the player's own
+-- level. Health and damage grow about 5 % a level, and by Classic's rule spells hit 96, 95, 94, 83, 72, 61 and 50 % of
+-- the time from the same level to six above. The rest, about a third of it, follows the damage taken and so grows with
+-- the square of that.
+local FIRST, FIGHT_FACTOR = -5, { 0.72, 0.77, 0.82, 0.88, 0.94, 1, 1.08, 1.17, 1.41, 1.74, 2.2, 2.88 }
+-- ... = how often it ends with the player dead. Assumptions: once in 250 fights at the same level, once in 40 three
+-- levels up, once in 11 five levels up.
+local DEATH_CHANCE = { 0.001, 0.001, 0.001, 0.002, 0.003, 0.004, 0.007, 0.012, 0.025, 0.05, 0.09, 0.15 }
 
---- How much longer (or shorter) a kill takes for the creature's level.
+local function byLevel(row, creatureLevel, playerLevel)
+    local place = math.max(1, math.min(#row, creatureLevel - playerLevel - FIRST + 1))
+    local below = math.floor(place)
+    local above = math.min(#row, below + 1)
+    return row[below] + (row[above] - row[below]) * (place - below)
+end
+
+--- How much longer (or shorter) a fight takes for the creature's level. What it takes this player is for ns.Fights.
 ---@param creatureLevel number 0 when unknown
 ---@return number factor 1 at the player's own level
 function Xp.FightFactor(creatureLevel, playerLevel)
-    if creatureLevel <= 0 then
-        return 1
-    end
-    local place = math.max(1, math.min(#FIGHT_FACTOR, creatureLevel - playerLevel - FIRST + 1))
-    local below = math.floor(place)
-    local above = math.min(#FIGHT_FACTOR, below + 1)
-    return FIGHT_FACTOR[below] + (FIGHT_FACTOR[above] - FIGHT_FACTOR[below]) * (place - below)
+    return byLevel(FIGHT_FACTOR, creatureLevel > 0 and creatureLevel or playerLevel, playerLevel)
+end
+
+--- How often a fight is reckoned to end with the player dead.
+---@param creatureLevel number 0 when unknown
+---@return number chance 0-1
+function Xp.DeathChance(creatureLevel, playerLevel)
+    return byLevel(DEATH_CHANCE, creatureLevel > 0 and creatureLevel or playerLevel, playerLevel)
 end
 
 --- How much a quest's XP is worth given how hard it is. That orange quests (3-4 levels above you) take longer is
---- in the time they are given (Xp.FightFactor). This is for what waiting is worth: the same quest is quicker and
+--- in the time they are given (ns.Fights). This is for what waiting is worth: the same quest is quicker and
 --- safer a level or two later, and what suits the player now should come first. Turn-ins are not scaled: the
 --- work is done.
 ---@return number factor 0-1

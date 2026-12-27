@@ -15,21 +15,25 @@ local Headway = ns.NewModule("Headway")
 local L, Util = ns.L, ns.Util
 
 Headway.TRUST = 3          -- the reckoning weighs as much as so many of the things
-Headway.MOST = 6           -- times slower than reckoned
-Headway.IDLE_SECONDS = 15  -- without a step or a fight, the player is doing something else
+Headway.PACE_SECONDS = 600 -- ... but how fast the kills come is known after so long, however rare the thing is
+Headway.IDLE_SECONDS = 15  -- without a step, the player is doing something else
+Headway.REST_SECONDS = 40  -- ... unless there was a fight before that, for then they eat and drink
 Headway.GAP_SECONDS = 120  -- longer than this between two looks was a loading screen or the like
 Headway.HALF_SECONDS = 7200 -- what was seen counts for half after so long
 Headway.WORTH_SAYING = 1.5 -- times slower, and the player is told why the route leaves a step
+Headway.DEADLY = 2         -- so many deaths at a step are no accident
 
--- QuestKompasCharDB.headway: ["questId:index"] = { due, paid, got, have, at }: how many there should have been by the
--- time spent, and by the XP that the kills have paid, how many there came, how many there were then, and when that was.
+-- QuestKompasCharDB.headway: ["questId:index"] = { due, paid, got, have, at, unit }: how many there should have been by
+-- the time spent, and by the XP that the kills have paid, how many there came, how many there were then, when that was,
+-- and the seconds that one was reckoned to take, where the kills pay.
 local saved = {}
 local earned = 0 -- XP from kills since the last look
-local last       -- { at, yards, activeAt, key }: the last look, and the step the player was at then
+local last       -- { at, yards, busyTill, action }: the last look, and the step the player was at then
 local doing      -- { key, title }: the step the player was at, last time they were at one
+local deaths = {} -- [step key] = how many times the player died there since they logged in
 
 function Headway.Initialize(savedTable)
-    saved, last, doing, earned = savedTable, nil, nil, 0
+    saved, last, doing, earned, deaths = savedTable, nil, nil, 0, {}
 end
 
 --- The player has killed something.
@@ -61,8 +65,14 @@ function Headway.Factor(questId, index, have)
         return 1, 1
     end
     local due, paid, got = weigh(trial, have or 0)
-    local slower = math.max(1, math.min(Headway.MOST, (Headway.TRUST + due) / (Headway.TRUST + got)))
-    return slower, math.max(1, math.min(slower, (Headway.TRUST + paid) / (Headway.TRUST + got)))
+    -- Two things can be wrong: how long a kill takes, and how many it takes. Of a thing that one in fifty has, the
+    -- second stays unknown for a long time, but every kill says something about the first. There is no most: what
+    -- should take half a minute and has not come in an hour is not to be had by waiting a few minutes more.
+    local trust = Headway.TRUST
+    local pace = trial.unit and math.min(trust, Headway.PACE_SECONDS / trial.unit) or trust
+    local kills = (trust + paid) / (trust + got)
+    local slower = math.max(1, (pace + due) / (pace + paid) * kills)
+    return slower, math.max(1, math.min(slower, kills))
 end
 
 --- Counts the time spent at a step.
@@ -78,7 +88,8 @@ local function count(action, seconds, xp)
         local need = objective and not objective.finished and objective.numRequired
         if need and part.unitSeconds then
             local left = math.max(1, need - (objective.numFulfilled or 0))
-            parts[#parts + 1] = { key = part.questId .. ":" .. index, left = left, have = objective.numFulfilled or 0 }
+            parts[#parts + 1] = { key = part.questId .. ":" .. index, left = left, have = objective.numFulfilled or 0,
+                unit = (part.unitGain or 0) > 0 and part.unitSeconds or nil }
             all, pay = all + left * part.unitSeconds, pay + left * (part.unitGain or 0)
         end
     end
@@ -88,7 +99,21 @@ local function count(action, seconds, xp)
             due, paid, got = weigh(saved[part.key], part.have)
         end
         saved[part.key] = { due = due + seconds * part.left / all, got = got, have = part.have, at = time(),
-            paid = paid + (pay > 0 and xp * part.left / pay or 0) }
+            unit = part.unit, paid = paid + (pay > 0 and xp * part.left / pay or 0) }
+    end
+end
+
+--- The player died. Once at a step is mostly bad luck, and the route reckons with some of that. From the second time
+--- on, what the deaths there cost is time spent on the step like the rest, and when it does not pay any more the route
+--- goes on without it.
+---@param seconds number what a death costs this player
+function Headway.Died(seconds)
+    if last and last.action then
+        local key = last.action.key
+        deaths[key] = (deaths[key] or 0) + 1
+        if deaths[key] >= Headway.DEADLY then
+            count(last.action, deaths[key] == Headway.DEADLY and seconds * Headway.DEADLY or seconds, 0)
+        end
     end
 end
 
@@ -96,28 +121,37 @@ end
 ---@param player table? { continent, wx, wy }
 ---@param entry table? what the player is to do now, a ranked entry from ns.Planner
 ---@param now number seconds
+---@return boolean atPlace the player is where the step is done, and it is one with things to count
+---@return boolean idle nothing has happened for a while
 function Headway.Sample(player, entry, now)
     local yards, before, xp = ns.Movement.Yards(), last, earned
     earned = 0
-    local active = InCombatLockdown() or not before or yards - before.yards >= ns.Movement.STILL_YARDS
-    last = { at = now, yards = active and yards or before.yards, activeAt = active and now or before.activeAt }
+    local moved = not before or yards - before.yards >= ns.Movement.STILL_YARDS
+    local busyTill = before and before.busyTill or 0
+    if InCombatLockdown() then
+        busyTill = now + Headway.REST_SECONDS
+    elseif moved then
+        busyTill = math.max(busyTill, now + Headway.IDLE_SECONDS)
+    end
+    last = { at = now, yards = moved and yards or before.yards, busyTill = busyTill }
     for key in pairs(saved) do
         if not ns.PlayerState.state.active[tonumber(key:match("^%d+"))] then
             saved[key] = nil
         end
     end
-    local action = entry and entry.action
+    local action, idle = entry and entry.action, now > busyTill
     if not player or not action or not action.unitSeconds or entry.point.continent ~= player.continent
         or Util.Distance(entry.point.wx, entry.point.wy, player.wx, player.wy) > ns.Area.AROUND_YARDS
         and not ns.Area.Look(entry, player, now) then
-        return
+        return false, idle
     end
-    last.key = action.key
-    if before and before.key == action.key and now - before.at <= Headway.GAP_SECONDS
-        and now - last.activeAt <= Headway.IDLE_SECONDS then
+    last.action = action
+    if before and before.action and before.action.key == action.key and now - before.at <= Headway.GAP_SECONDS
+        and not idle then
         doing = { key = action.key, title = action.title, questId = action.questId }
         count(action, now - before.at, xp)
     end
+    return true, idle
 end
 
 --- Says so when a new plan leaves out what the player was doing, because of how slowly it goes.
@@ -135,6 +169,7 @@ function Headway.Explain(stops)
             return
         end
     end
-    Util.Print(L.SLOW_GOING:format(doing.title or "?"))
+    local deadly = (deaths[doing.key] or 0) >= Headway.DEADLY
+    Util.Print((deadly and L.DEADLY_GOING or L.SLOW_GOING):format(doing.title or "?"))
     doing = nil
 end

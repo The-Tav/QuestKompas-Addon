@@ -34,7 +34,8 @@ local REPEATABLE = 1 -- specialFlags
 
 local store = { dropped = {} } -- { offered = boolean, dropped = { [questId] = { level = number? } } }
 
-local nextLook, toDrop, others = 0, 0, 0 -- when to look again, and how many quests to drop and other ones there were
+-- When to look again, whether anything could be said last time, and how many quests to drop and other ones there were.
+local nextLook, known, toDrop, others = 0, false, 0, 0
 
 ---@param saved table per-character SavedVariables
 function Cleanup.Initialize(saved)
@@ -242,7 +243,18 @@ local function look()
     if now >= nextLook then
         nextLook = now + Cleanup.LOOK_SECONDS
         local list = Cleanup.List()
+        known = list ~= nil
         toDrop, others = list and #list.drop or 0, list and #list.later + #list.unknown or 0
+    end
+end
+
+--- What the quest log has in it.
+---@return number? toDrop quests not worth doing; nil while it cannot be said
+---@return number? others quests that can wait or that too little is known about
+function Cleanup.Counts()
+    look()
+    if known then
+        return toDrop, others
     end
 end
 

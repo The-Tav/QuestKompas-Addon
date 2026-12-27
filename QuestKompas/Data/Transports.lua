@@ -11,11 +11,15 @@
 --   2. Every dock was checked against QuestieDB's Forever spawns (commit 05524ae): where a
 --      shipmaster, zeppelin master or wharfmaster stands within 1 map unit, the dock is confirmed
 --      and that NPC is listed under npc.
+--   3. Who can board the skyships, and the portal from Dalaran, come from guides and reports by players that were
+--      read on 2026-12-24 (GUIDES below).
 --
 -- Fields per route:
 --   id         stable key
---   kind       boat | zeppelin | skyship | tram
+--   kind       boat | zeppelin | skyship | tram | portal
 --   faction    Alliance | Horde | Both (who can board, as the sources state it)
+--   raceId     when only that race can use it
+--   oneWay     true when there is no way back: stops[1] -> stops[2] only
 --   loop       true when the ship only sails stops[1] -> stops[2] -> ... -> stops[1];
 --              false/nil means it shuttles both ways between two stops
 --   stops      { name, zone, areaId, uiMapId, x, y, npc?, status, src }, coordinates 0-100 on
@@ -42,6 +46,7 @@ Transports.checkedOn = "2026-12-21"
 local SPF = "Shortest Path Forever e7d8411"
 local QDB = "QuestieDB Forever NPC spawns (commit 05524ae)"
 local CLASSIC = "Classic period (CMaNGOS classic-db), not confirmed for Forever (" .. SPF .. ")"
+local GUIDES = "warcraft.wiki.gg (Zephras Isle), Icy Veins, Blizzard Watch and playnews.gg, read 2026-12-24"
 local COMPUTED = "Computed from the Forever client path, not measured in game (" .. SPF .. ")"
 
 local function stop(name, zone, areaId, uiMapId, x, y, status, src, npc)
@@ -203,18 +208,40 @@ Transports.routes = {
         faction = "Alliance",
         stops = {
             stop("Dalaran, north side", "Alterac Mountains", 36, 1416, 12.8, 51.2, "probable", { SPF }),
-            stop("Valanaar, east dock", "Zephras Isle", 16593, 2521, 65.8, 83.8, "probable", { SPF }),
+            stop("Valanaar, east dock", "Zephras Isle", 16593, 2521, 65.8, 83.8, "confirmed", { SPF, QDB }, 275269),
         },
         legs = { 108, 131 },
         interval = 359,
-        status = { faction = "unsure", legs = "probable", interval = "probable" },
+        status = { faction = "probable", legs = "probable", interval = "probable" },
         src = {
-            faction = { SPF },
+            faction = { SPF, GUIDES },
             legs = { COMPUTED },
             interval = { COMPUTED },
         },
-        note = "Listed as the Alliance ship. Whether the other faction, or anyone but Skyborne, "
-            .. "can board is not settled. Check in game.",
+        note = "The Alliance ship. Anyone can board, Skyborne or not, and no quest is needed. The Horde "
+            .. "could too, but Dalaran is an Alliance city.",
+    },
+    {
+        id = "dalaran-stormwind-portal",
+        kind = "portal",
+        faction = "Alliance",
+        raceId = 95,
+        oneWay = true,
+        stops = {
+            stop("Dalaran, north side", "Alterac Mountains", 36, 1416, 12.8, 51.2, "probable", { SPF, GUIDES }),
+            stop("Stormwind City", "Stormwind City", 1519, 1453, 63.1, 73.1, "probable", { SPF }),
+        },
+        legs = { 60 },
+        interval = 0,
+        status = { faction = "probable", legs = "unsure", interval = "probable" },
+        src = {
+            faction = { SPF, GUIDES },
+            legs = { "An estimate: from the dock into the building in front of it" },
+            interval = { SPF },
+        },
+        note = "Only for High Order Skyborne. It is inside Dalaran, on a map of its own (571), in the "
+            .. "building that faces the skyship's dock, a little to the right. So the stop is the dock. "
+            .. "The portal back was removed.",
     },
     {
         id = "mulgore-valanaar",
@@ -222,18 +249,18 @@ Transports.routes = {
         faction = "Horde",
         stops = {
             stop("South of Skywatcher Plateau", "Mulgore", 215, 1412, 34.3, 26.1, "probable", { SPF }),
-            stop("Valanaar, west dock", "Zephras Isle", 16593, 2521, 57.7, 81.0, "probable", { SPF }),
+            stop("Valanaar, west dock", "Zephras Isle", 16593, 2521, 57.7, 81.0, "confirmed", { SPF, QDB }, 275270),
         },
         legs = { 84, 149 },
         interval = 352,
-        status = { faction = "unsure", legs = "probable", interval = "probable" },
+        status = { faction = "probable", legs = "probable", interval = "probable" },
         src = {
-            faction = { SPF },
+            faction = { SPF, GUIDES },
             legs = { COMPUTED },
             interval = { COMPUTED },
         },
         note = "Dock is in Mulgore below Thunder Bluff, not in Thunder Bluff itself. Who can "
-            .. "board: as for dalaran-valanaar.",
+            .. "board: as for dalaran-valanaar. The Horde has no portal.",
     },
 
     -- Deeprun Tram --------------------------------------------------------------------------
@@ -266,14 +293,23 @@ Transports.unverified = {
             .. "4 min 56 s, Classic timing). Check in game whether it or the new loop runs.",
         src = { SPF },
     },
-    {
-        id = "dalaran-stormwind-portal",
-        kind = "portal",
-        note = "One-way portal from Dalaran to Stormwind, for Skyborne Alliance only. Dalaran's "
-            .. "inside is on a map of its own (571), so it needs more than a dock.",
-        src = { SPF },
-    },
 }
+
+--- What the game itself calls the towns we name stops after: AreaTable ids, from Shortest Path Forever's
+--- Data/TownAreas.lua (client 1.60.1.71619), and for the cities, Dalaran and Valanaar from QuestieDB's zones.
+Transports.AREAS = {
+    ["Auberdine"] = 442, ["Booty Bay"] = 35, ["Dalaran, north side"] = 16544, ["Feathermoon Stronghold"] = 1116,
+    ["Grom'gol tower"] = 117, ["Ironforge tram entrance"] = 1537, ["Menethil Harbor"] = 150,
+    ["Orgrimmar tower"] = 1637, ["Ratchet"] = 392,
+    ["Rut'theran Village"] = 702, ["Southshore"] = 271, ["Theramore Isle"] = 513, ["Undercity tower"] = 1497,
+    ["Valanaar, east dock"] = 16638, ["Valanaar, west dock"] = 16638,
+}
+
+--- What to call a stop in the player's language. Where the game has no name for the place itself, its zone's.
+---@return string
+function Transports.StopName(place)
+    return ns.Zones.AreaName(Transports.AREAS[place.name] or place.areaId, place.name)
+end
 
 local TRUSTED = { confirmed = true, probable = true }
 

@@ -237,7 +237,7 @@ local function update()
         local minutes = distance / math.max(1, ns.Route.RUN_SPEED) / 60
         text = L.YARDS:format(Util.FormatNumber(math.floor(distance + 0.5)))
         if minutes >= 1 then
-            text = text .. ", " .. L.TIME_MINUTES:format(math.floor(minutes + 0.5))
+            text = text .. L.COMMA .. L.TIME_MINUTES:format(math.floor(minutes + 0.5))
         end
     end
     local info

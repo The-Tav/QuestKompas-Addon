@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.9.0
+
+### Where the route went wrong (1.9.0)
+- We let several thousand made-up characters of every race, class and level follow the route in a simulator, and read the trips that went worst. The rules the route goes by turned out to be about as good as they get: changing them gave nothing that could be measured. These four faults were worth much more to the few they hit.
+- **Skyborne no longer get stuck on Zephras Isle.** The addon did not know who may board the skyships, so when the isle was done it had nothing left to suggest. Now it takes you to Dalaran or Mulgore, and High Order Skyborne on through the portal to Stormwind. Two rides in a row count as one trip, for boats as well.
+- **It no longer waits for what does not come.** The route never believed that anything could take more than six times as long as it had reckoned with. Something that should drop in half a minute could keep you in the same place for more than an hour. Now it believes what it sees, goes on to something better and says why. For things that rarely drop it also learns sooner how long your fights there take.
+- **It leaves a quest that keeps killing you.** Dying did not count as time spent on a quest, so the route could send you back to the same place again and again. Now the second death at the same place makes them count for what they cost you, and when something else pays better the route goes there and says why.
+- **It never sends you into the other side's capital.** A few quests are open to both sides, but their giver stands in Darnassus or another city of one of them.
+
+### In your language (1.9.0)
+- **The addon now speaks German, French, Spanish (Spain and Latin America), Brazilian Portuguese, Russian, Korean and Chinese (simplified and traditional)**, besides English. It follows the language of your game, so there is nothing to set.
+- **And Danish**, which the game itself does not come in. Choose it under *Language* in the options or the start window, or type `/qk language dansk`. The interface has to be loaded again for it, and the addon offers to do that. The names of quests, people and places stay as they are in your game.
+- Quests, creatures and items have the names your game gives them, where QuestieDB knows them. Zones, towns and flight points come from the game itself. Numbers and money are written as in your game too.
+- The route is the same in every language.
+- The words after `/qk` are the same for everybody. After `/qk theme` and `/qk style` the name in your own language works as well.
+- Long lines about a dungeon or your party go on in the next line now. They used to be cut off, also in English.
+- The translations have not been read by native speakers yet. If something sounds wrong, please say so.
+
+### A start window for new players (1.9.0)
+- **The first time you log in with the addon, a window asks how you want it**: the language, how it looks, your play style, what it may do by itself (accept and turn in quests, sell grey items, repair), and whether to clean up your quest log. Everything but the language takes effect as you click, so you see each theme on the window and the arrow before you settle on one.
+- If there are four quests or more in your log, it says how many of them are not worth doing. Tick *Clean up quest log*, and the list opens when you click *Done*. Nothing is abandoned until you confirm.
+- It comes once for your account, and not at all if you have used the addon before. `/qk setup` opens it whenever you like.
+- It waits until you are out of a fight or a dungeon, and it comes back after the film a new character begins with.
+
+### A good weapon is worth going for (1.9.0)
+- **A quest that gives a better weapon counts for more than its XP.** A better weapon makes every fight after it shorter. The route now reckons how much time that saves over the next levels, puts it into XP, and does the quest earlier when that pays. The step says so: *Gives a better weapon: 16.0 damage per second, yours has 8.0*.
+- It goes by what your class kills with: a melee weapon, a bow, crossbow or gun for hunters, a wand for mages, priests and warlocks. For a mage it counts for much less than for a rogue, and for a druid not at all, because their forms do not use it.
+- You only use one weapon. Of several quests that give one, only the best counts, and one that is in your bags already counts as yours. A weapon you cannot use counts for nothing, and one for a later level counts from that level on.
+- When a dungeon quest gives a better weapon, that counts for the trip too.
+- You always choose the reward yourself. Turn it off with *Better weapons early* in the options.
+- `/qk report` says what damage the game gives for your weapon.
+
+### Your play style (1.9.0)
+- **Choose how long the route stays in a zone.** *As fast as possible* goes wherever you get the most XP for your time, as before, and is still the default. *Balanced* stays a while longer and moves on when another zone is clearly better. *Finish the zone* does everything worth doing where you are before it goes on to the next one.
+- It is in the right-click menu, in the options and in `/qk style`, and it changes the route at once.
+- While a zone is being finished, the line under the list says which one and how many quests there are to do. When it is done, the chat says where the route goes next.
+- The addon knows which zone you are working in, not only which one you walk through. When you start doing quests somewhere else, the route follows. *Stay in ... instead* in the menu does that at once.
+- *Finish the zone* leaves out what is grey, for a group or in a dungeon, and quests that take far too long for what they give. Orange ones come last.
+
+### The route goes by how you play (1.9.0)
+- **Your fights, not an average player's.** The route used to reckon with one time per kill for all your characters, whatever they killed. Now each character has its own: how long a creature of your level takes, the rest after it included, and how much longer those above you take. What it began with gives way to your own numbers after a few minutes of killing.
+- **It knows how often you die.** If creatures three levels up kill you more often than most, quests with them cost more time in the plan, and the route takes easier ones first. If you hardly ever die, they cost less. How long a death takes you is measured too.
+- **It knows how you get around.** Fights on the road and ways around hills make every trip longer than the distance says, and some read every quest before they take it. The route compares the time with what it had reckoned and plans with yours.
+- Playing alone and in a party are kept apart. Dungeons, elites, breaks and time away are left out.
+- **See it next to the plan.** *Leveling stats* has a new part, *Measured while you play*: your XP per hour on the route next to what the plan had for the same steps, your time per fight next to the one the route began with, your deaths, and how much longer your ways are. Point at a line to see what it is made of.
+- The old line *XP earned against the plan* is gone. It set all the XP you got against the average of whole plans, most of which are made again before they are done. The new one goes step by step.
+- `/qk status` shows the numbers as well.
+- Eating and drinking after a fight count as time spent on the step. They used to be taken for standing around.
+- **No more running to and fro at a cliff.** Where the way to a quest giver close by leads round something, the route could drop them on the way there and pick them up again a moment later, over and over. Now it goes back twice at most, until something else is done.
+
 ## 1.8.2
 
 ### The route takes what pays first (1.8.2)

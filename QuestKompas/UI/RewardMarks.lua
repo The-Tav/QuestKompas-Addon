@@ -8,7 +8,7 @@
 local _, ns = ...
 local RewardMarks = ns.NewModule("RewardMarks")
 
-local L, Theme, Rewards = ns.L, ns.Theme, ns.Rewards
+local L, Theme, Rewards, Util = ns.L, ns.Theme, ns.Rewards, ns.Util
 
 RewardMarks.TRIES = 10 -- while the game loads the items
 RewardMarks.TRY_SECONDS = 0.3
@@ -40,9 +40,11 @@ local function explain(button)
         return
     end
     if mark.new and mark.own > 0 then
-        GameTooltip:AddLine(Theme.Bright("hint", L.REWARD_WEAPON:format(mark.new, mark.own)), 1, 1, 1, true)
+        GameTooltip:AddLine(Theme.Bright("hint", L.REWARD_WEAPON:format(Util.FormatDecimal(mark.new, 1),
+            Util.FormatDecimal(mark.own, 1))), 1, 1, 1, true)
     elseif mark.new then
-        GameTooltip:AddLine(Theme.Bright("hint", L.REWARD_FIRST_WEAPON:format(mark.new)), 1, 1, 1, true)
+        GameTooltip:AddLine(Theme.Bright("hint", L.REWARD_FIRST_WEAPON:format(Util.FormatDecimal(mark.new, 1))),
+            1, 1, 1, true)
     end
     if mark.sells then
         GameTooltip:AddLine(Theme.Bright("gold", L.REWARD_SELLS), 1, 1, 1, true)

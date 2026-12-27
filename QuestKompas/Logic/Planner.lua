@@ -23,6 +23,8 @@ Planner.ROUTES_IN_A_ROW = 10
 Planner.ROUTE_PAUSE_SECONDS = 2
 --- What the route has turned away from it does not turn back to for so long, unless something was done in between.
 Planner.TURN_BACK_SECONDS = 300
+--- ... and to what is right where the player is only so often.
+Planner.TURNS_NEARBY = 2
 --- When the player has gone this far towards a step, it stays the target until it is done ...
 Planner.SET_OUT_YARDS = 20
 --- ... but for a stop right beside the way there, as long as the target is not close yet. In seconds.
@@ -65,8 +67,8 @@ local currentKey
 local pinnedKey -- chosen by the player from the list; stays first until done or unpinned
 local pinnedKeys = {} -- it and the other objectives of the same step
 local listeners = {}
-local status = L.STATUS_LOADING
-local view = { ranked = ranked, status = status, unknown = 0, companions = nil, logFull = false }
+local status -- why there is no step, in words
+local view = { ranked = ranked, unknown = 0, companions = nil, logFull = false }
 
 local scanFrame = CreateFrame("Frame")
 
@@ -337,6 +339,7 @@ function Planner.Tick()
         Planner.MarkAllDirty()
     end
     ns.Town.Update(player, GetTime())
+    ns.Weapons.Tick()
     view.town, view.dungeon, view.group = ns.Town.List(), nil, ns.Group.Info(player)
     local walked = ns.Movement.Sample(player, GetTime())
     if ns.Movement.Stuck() and ns.Settings.Get("walkMaps") and ns.WalkMaps.Stuck(player) then
@@ -353,8 +356,7 @@ function Planner.Tick()
     wasOnTaxi = onTaxi
     if not player then
         ranked, status = {}, L.STATUS_NO_POSITION
-        view.route, view.nearby, view.nextZone, view.hearthAdvice = nil, nil, nil, nil
-        ns.Diary.SetPlan(nil)
+        view.route, view.finishing, view.nearby, view.nextZone, view.hearthAdvice = nil, nil, nil, nil, nil
         notify()
         return
     end
@@ -365,13 +367,13 @@ function Planner.Tick()
         ranked = {}
     end
     view.route = ranked[1] and routePlan or nil
+    view.finishing = view.route and ns.Style.Left() or nil
     view.nextZone = Planner.NextZone(player)
     view.nextZoneTravel = Planner.NextZoneTravel(player, view.nextZone)
     view.hearthAdvice = ns.Hearth.Advice(Planner.QuestArea(player, view.nextZone))
     if not ranked[1] then
         ranked = Planner.RankNearby(player)
     end
-    ns.Diary.SetPlan(view.route)
     if not scanRoutine then
         ns.Dungeons.Update(player, eligibleIds, { now = GetTime(), epoch = time(), plan = view.route,
             travel = function() return (Planner.TravelFrom(player)) end })
@@ -395,10 +397,13 @@ function Planner.Tick()
     if ranked[1] and not onTaxi then
         -- The plan's hint is for the leg as it was planned. After a flight or a Hearthstone, or
         -- with a pinned stop, the way there from here is another one.
-        ranked[1].flight = select(2, Planner.TravelFrom(player)(player, ranked[1].point))
+        ranked[1].away, ranked[1].flight = Planner.TravelFrom(player)(player, ranked[1].point)
     end
     currentKey = ranked[1] and ranked[1].action.key or nil
-    ns.Headway.Sample(not onTaxi and player or nil, ranked[1], GetTime())
+    local onFoot = not onTaxi and player or nil
+    local atPlace, idle = ns.Headway.Sample(onFoot, ranked[1], GetTime())
+    ns.Fights.At(onFoot, atPlace and ranked[1] or nil)
+    ns.Timing.Sample(onFoot, ranked[1], GetTime(), atPlace, idle)
     if ranked[1] then
         status = nil
     elseif scanRoutine then
@@ -498,8 +503,8 @@ function Planner.NextZone(player)
     local ahead = routePlan and ns.Settings.Get("routeMode") and zoneAhead(player, routePlan.stops)
     if ahead then
         return ahead
-    elseif scanRoutine then
-        return nil
+    elseif scanRoutine or ns.Settings.Get("routeMode") and ns.Style.Left() then
+        return nil -- not known yet, or there is still something to finish here
     end
     local others = {}
     for _, zone in ipairs(Planner.ZoneTotals()) do
@@ -524,7 +529,7 @@ local function overseas(player, travel)
         end
     end
     local best = byWorth(player, others, travel)
-    local ashore = best[1] and best[1].how and best[1].how.to
+    local ashore = best[1] and ns.Travel.Ashore(best[1].how)
     if not ashore then
         return nil
     end
@@ -605,11 +610,21 @@ function Planner.Farms(player, travel, previous)
 end
 
 local compared = {} -- { sign, at, pace }: when the last plan was compared with new ones
+local startOver = false -- the last plan was made for something else than what the player wants now
 
 --- Something the last plan rests on was wrong: a new one, compared with all there is.
 ns.Detours.OnNews(function()
     ground, compared = nil, {}
     Planner.MarkRouteDirty()
+end)
+
+--- What a quest is worth for its weapon has changed: the player has another one, or the game has told more.
+ns.Weapons.OnChange(function(quicker)
+    compared, logDirty = {}, true
+    Planner.RebuildPickups()
+    if quicker and ns.Fights then
+        ns.Fights.Stronger(quicker)
+    end
 end)
 
 --- Tells one set of quests and steps from another.
@@ -629,6 +644,12 @@ local heading -- { key, point, from, yards = Movement.Yards(), done = signOfDone
 -- { key, title, kind, point, from, yards = Movement.Yards(), nearest = yards from it at best, seconds,
 --   aside = { key, point, nearest }? of the stop beside the way they are leaving it for }
 local goal
+
+--- The player wants another kind of route (ns.Style): a new one, that owes nothing to the last.
+function Planner.StartOver()
+    compared, currentKey, goal, startOver, routeDirty, plansInARow = {}, nil, nil, true, true, 0
+    Planner.Tick()
+end
 
 --- Tells how far the player is by the quest log: its quests, what is finished of them, and the level.
 local function signOfDone()
@@ -759,8 +780,11 @@ local function holdCourse(player, plan, options)
     if not first or not currentKey or pinnedKey or ns.Together.Has(first.action, currentKey) then
         return plan
     end
-    if now < (turned.till[first.action.key] or 0) and not (first.point.continent == player.continent
-        and ns.Util.Distance(first.point.wx, first.point.wy, player.wx, player.wy) <= ns.Nearby.YARDS) then
+    -- What is right here is worth going back for, but not again and again: the way there may lead round a cliff.
+    local isHere = first.point.continent == player.continent
+        and ns.Util.Distance(first.point.wx, first.point.wy, player.wx, player.wy) <= ns.Nearby.YARDS
+        and (turned.times[first.action.key] or 0) < Planner.TURNS_NEARBY
+    if now < (turned.till[first.action.key] or 0) and not isHere then
         plan = ns.Route.StartWith(player, plan, currentKey, options)
         if ns.Together.Has(plan.stops[1].action, currentKey) then
             return plan
@@ -826,25 +850,39 @@ local function buildRoute(player)
         logDirty = true -- the list of single steps can place them too
     end
     local travel, continentMap, known = Planner.TravelFrom(player)
-    local quests, _, left = ns.Candidates.RouteQuests(state, eligibleIds, player, {
-        isExcluded = isExcluded,
-        allowNew = true,
-        eligibility = ns.PlayerState.EligibilityContext(),
-        offers = extraOffers,
-        nextLevel = nextLevel, leads = leadsTo, overseas = not shared and overseas(player, travel) or nil,
-        weight = ns.Group.Size() > 1 and ns.Group.Weight or nil,
-        yield = yield,
-    })
+    local abroad = not shared and overseas(player, travel) or nil
+    local function gather()
+        local quests, _, left = ns.Candidates.RouteQuests(state, eligibleIds, player, {
+            isExcluded = isExcluded,
+            allowNew = true,
+            eligibility = ns.PlayerState.EligibilityContext(),
+            offers = extraOffers,
+            nextLevel = nextLevel, leads = leadsTo, overseas = abroad,
+            weight = ns.Group.Size() > 1 and ns.Group.Weight or nil,
+            yield = yield,
+        })
+        ns.Style.Prepare(player, quests, travel)
+        return quests, left
+    end
+    local quests, left = gather()
     -- The route only leaves the last plan for a clear gain. Whether there is one is worth looking into when
     -- there are other quests than last time, and now and then.
-    local previous = routePlan and routePlan.stops
+    local previous = not startOver and routePlan and routePlan.stops or nil
+    startOver = false
     local sign = signOf(quests, state.level)
     local afresh = not previous or sign ~= compared.sign or GetTime() - compared.at >= Planner.COMPARE_SECONDS
-    local plan = ns.Route.Plan(player, quests, { travel = travel, known = known, yield = yield, previous = previous,
+    local options = { travel = travel, known = known, yield = yield, previous = previous,
         room = math.max(0, ns.PlayerState.state.maxQuests - ns.PlayerState.state.numQuests),
         pace = not afresh and compared.pace or nil,
         goal = not pinnedKey and hasSetOut(player, travel) and (goal.aside or goal) or nil,
-        farms = shared and {} or Planner.Farms(player, travel, previous), farmFreely = ns.Farming.IsMeasured() })
+        farms = shared and {} or Planner.Farms(player, travel, previous), farmFreely = ns.Farming.IsMeasured() }
+    local plan = ns.Route.Plan(player, quests, options)
+    if ns.Style.Settle(plan, quests, travel) then
+        -- The next zone to finish is known now, so what there is in it comes first.
+        quests, left = gather()
+        afresh, options.previous, options.pace = true, plan.stops, nil
+        plan = ns.Route.Plan(player, quests, options)
+    end
     if afresh then
         compared = { sign = sign, at = GetTime(), pace = plan.pace }
     end
@@ -884,14 +922,15 @@ end
 
 local transportEdges
 
---- Boat, zeppelin and tram connections for the player's faction (built once).
+--- Boat, zeppelin and tram connections for the player's faction and race (built once).
 function Planner.TransportEdges()
     if not transportEdges then
         local faction = ns.PlayerState.state.faction
         if not faction or not ns.Transports then
             return {}
         end
-        transportEdges = ns.Travel.TransportEdges(ns.Transports.routes, faction, ns.Zones.ToWorld)
+        transportEdges = ns.Travel.TransportEdges(ns.Transports.routes, faction, ns.Zones.ToWorld,
+            ns.Transports.StopName, ns.PlayerState.state.raceId)
     end
     return transportEdges
 end
@@ -952,7 +991,7 @@ end
 --- Flight points worth learning: any the route passes close to (a detour of up to
 --- FLIGHTPATH_DETOUR seconds), and with a bigger allowance those in the zones the player stays in.
 --- In a zone the route has no business in, one that looks close may be behind the mountains between the two,
---- so it counts only when the way there can be known.
+--- so it counts only when the way there can be known. While a zone is being finished, only its own count.
 --- One right here comes before the route leaves, and so does a look at the flight master's map while we
 --- only think that the player has the point (see ns.FlightPoints).
 function Planner.FlightPathErrands(player, continentMap, plan)
@@ -961,6 +1000,7 @@ function Planner.FlightPathErrands(player, continentMap, plan)
     end
     local faction = ns.PlayerState.state.faction
     local stay, stops = zonesToStayIn(player, plan)
+    local finishing = ns.Style.Left()
     local missing, closest, closestYards = {}, nil, nil
     for _, node in ipairs(ns.FlightPoints.Missing(continentMap, faction)) do
         if node.point == node then
@@ -970,10 +1010,12 @@ function Planner.FlightPathErrands(player, continentMap, plan)
         local yards = node.point.continent == player.continent
             and ns.Util.Distance(node.point.wx, node.point.wy, player.wx, player.wy) or math.huge
         node.near = yards <= ns.Nearby.YARDS
-        if node.near or not node.unsure then
+        local wanted = not node.unsure
+            and (not finishing or ns.Style.ZoneOf(node.point.uiMapId) == finishing.uiMapId)
+        if node.near or wanted then
             missing[#missing + 1] = node
         end
-        if not node.unsure and (not closest or yards < closestYards) then
+        if wanted and (not closest or yards < closestYards) then
             closest, closestYards = node, yards
         end
     end
@@ -1093,6 +1135,7 @@ function Planner.RouteEntries(player)
         routePlan, routeDirty = shared, true -- plan afresh when the others are gone
         ns.Nearby.Clear()
         ns.Verdict.Clear()
+        ns.Style.Clear()
     elseif due and not routeRoutine and not scanRoutine then
         startRoute(player)
     end
@@ -1229,7 +1272,8 @@ function Planner.Explain(questId)
                 return text .. " " .. L.CMD_WHY_STOP:format(index)
             end
         end
-        return text .. " " .. L.CMD_WHY_LEFT:format(ns.Nearby.Reason(questId) or L.CMD_WHY_OTHERS)
+        return text .. " " .. L.CMD_WHY_LEFT:format(ns.Nearby.Reason(questId) or ns.Style.Reason(questId)
+            or L.CMD_WHY_OTHERS)
     end
     local reason = L[reasonKey] or reasonKey
     if value then

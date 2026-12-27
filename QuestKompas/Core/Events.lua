@@ -20,6 +20,10 @@ handlers.ADDON_LOADED = function(loadedName)
         return
     end
     ns.Settings.Initialize()
+    ns.Language.Initialize() -- before anything is written
+    ns.StepButtons.NameKeys()
+    ns.Fights.Initialize(ns.Settings.CharacterTable("fights"))
+    ns.Timing.Initialize(ns.Settings.CharacterTable("timing"))
     ns.Learning.Initialize(ns.Settings.Get("stats"))
     ns.People.Initialize(ns.Settings.Get("people"))
     ns.Paths.Initialize(ns.Settings.Get("paths"))
@@ -32,6 +36,7 @@ handlers.ADDON_LOADED = function(loadedName)
     ns.Refused.Initialize(ns.Settings.CharacterTable("refused"))
     ns.Headway.Initialize(ns.Settings.CharacterTable("headway"))
     ns.Cleanup.Initialize(ns.Settings.CharacterTable("cleanup"))
+    ns.Style.Initialize(ns.Settings.CharacterTable("style"))
     ns.Options.Register()
 end
 
@@ -41,6 +46,7 @@ local function redress()
     ns.MainFrame.ApplySettings()
     ns.DiaryFrame.Refresh()
     ns.CleanupFrame.Refresh()
+    ns.WelcomeFrame.Refresh()
     ns.MapRoute.Redraw()
 end
 
@@ -55,6 +61,8 @@ local function onSettingChanged(key, value)
         end
     elseif key == "theme" then
         redress()
+    elseif key == "language" then
+        ns.Language.Changed()
     elseif key == "opacity" then
         ns.MainFrame.ApplySettings()
     elseif key == "scale" then
@@ -78,9 +86,12 @@ local function onSettingChanged(key, value)
     elseif key == "routeMode" or key == "farming" then
         Planner.MarkRouteDirty()
         Planner.Tick()
+    elseif key == "playStyle" then
+        ns.Style.Changed()
+        Planner.StartOver()
     elseif key == "nearby" then
         Planner.Tick()
-    elseif key == "classQuests" then
+    elseif key == "classQuests" or key == "weaponQuests" then
         Planner.MarkAllDirty()
     elseif key == "groupRoute" then
         ns.Group.Roster()
@@ -96,6 +107,7 @@ local function onSettingChanged(key, value)
     elseif key == "questItems" then
         ns.BagMarks.Refresh()
     end
+    ns.WelcomeFrame.Refresh() -- shows some of them, and they can be changed elsewhere while it is open
 end
 
 --- Whether the player is marked as away. The game keeps it to itself while chat is locked down.
@@ -104,13 +116,17 @@ local function isAway()
     return not (issecretvalue and issecretvalue(away)) and away == true
 end
 
+local lastSecond
+
 local function everySecond()
-    local state = ns.PlayerState.state
+    local state, now, away = ns.PlayerState.state, GetTime(), isAway()
+    ns.Fights.Tick(now, math.min(now - (lastSecond or now), ns.Diary.MAX_STEP), away)
+    lastSecond = now
     if state.level < state.maxLevel then
-        ns.Diary.Tick(GetTime(), time(), isAway())
+        ns.Diary.Tick(now, time(), away)
     end
     ns.Dungeons.Tick(time())
-    ns.Updates.Tick(GetTime())
+    ns.Updates.Tick(now)
 end
 
 --- The XP bar moved, within a level or into the next one. The level-up event can come before or
@@ -124,6 +140,7 @@ local function sampleXp()
     end
     local gained = ns.Diary.XpChanged(state.level, state.xp, state.xpMax)
     ns.Dungeons.Earned(gained)
+    ns.Timing.Earned(gained)
     if ns.Learning.KillFactorOf(gained, state.level, GetTime(), restFactor) then
         ns.Diary.Kill()
         ns.Headway.Earned(gained)
@@ -140,6 +157,9 @@ handlers.PLAYER_LOGIN = function()
     if not ns.Theme.Get(ns.Settings.Get("theme")) then
         ns.Settings.Set("theme", ns.Theme.DEFAULT) -- edited by hand, or from a newer version
     end
+    if not ns.Style.Get(ns.Settings.Get("playStyle")) then
+        ns.Settings.Set("playStyle", ns.Style.DEFAULT)
+    end
     ns.Theme.Apply(ns.Settings.Get("theme"))
     ns.MainFrame.Create()
     ns.Arrow.Create()
@@ -154,6 +174,7 @@ handlers.PLAYER_LOGIN = function()
         ns.Waypoint.Update(view.ranked[1])
         ns.Arrow.SetTarget(view.ranked[1])
         ns.CleanupFrame.Refresh()
+        ns.WelcomeFrame.Refresh()
         ns.QuestDialog.Reconsider()
     end)
     if ns.LibQuestieDB.RegisterCorrectionsChangedCallback then
@@ -171,6 +192,7 @@ handlers.PLAYER_LOGIN = function()
                     ns.Dungeons.InvalidateCache()
                     ns.QuestItems.Scan()
                     ns.Chains.InvalidateCache()
+                    ns.Weapons.InvalidateCache()
                     Planner.MarkAllDirty()
                 end)
             end
@@ -265,6 +287,7 @@ handlers.PLAYER_LEVEL_UP = function(newLevel)
         ns.PlayerState.state.level = newLevel -- UnitLevel can lag one event behind
     end
     ns.Cleanup.LevelChanged(ns.PlayerState.state.level)
+    ns.Weapons.MarkDirty()
     ns.Town.MarkDirty()
     ns.QuestItems.MarkDirty()
     requestOffers()
@@ -278,6 +301,8 @@ end
 
 handlers.PLAYER_DEAD = function()
     ns.Diary.Died()
+    ns.Fights.Died(GetTime())
+    ns.Headway.Died(ns.Fights.DeathSeconds())
 end
 
 -- What the town checklist looks at.
@@ -286,6 +311,18 @@ for _, event in ipairs({ "BAG_UPDATE_DELAYED", "UPDATE_INVENTORY_DURABILITY", "S
         ns.Town.MarkDirty()
     end
 end
+
+-- What the player's weapon does, and which ones they can use.
+for _, event in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_DELAYED", "SKILL_LINES_CHANGED" }) do
+    local before = handlers[event]
+    handlers[event] = function()
+        if before then
+            before()
+        end
+        ns.Weapons.MarkDirty()
+    end
+end
+handlers.ITEM_DATA_LOAD_RESULT = ns.Weapons.Loaded
 
 --- Talking to somebody: that is where they are.
 local function met()
@@ -366,6 +403,7 @@ handlers.PLAYER_ENTERING_WORLD = function()
     ns.MainFrame.UpdateVisibility()
     ns.Arrow.UpdateVisibility()
     ns.MinimapRoute.UpdateVisibility()
+    ns.WelcomeFrame.Offer()
     requestOffers()
 end
 handlers.ZONE_CHANGED_NEW_AREA = handlers.PLAYER_ENTERING_WORLD
@@ -399,7 +437,12 @@ handlers.PLAYER_REGEN_ENABLED = function()
     ns.Arrow.SetCombat(false)
     ns.WalkMaps.CombatEnded()
     ns.LevelUp.CombatEnded()
+    ns.WelcomeFrame.Offer()
 end
+
+-- A film, such as the one a new character begins with. The game closes every window for it.
+handlers.CINEMATIC_START = function() ns.WelcomeFrame.SetFilm(true) end
+handlers.CINEMATIC_STOP = function() ns.WelcomeFrame.SetFilm(false) end
 
 -- A newly learned flight point can change the best route. The game also says that points changed
 -- when it means nothing, on a loading screen for example, so they are only read from an open map.

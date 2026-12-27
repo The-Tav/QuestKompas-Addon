@@ -141,7 +141,8 @@ local function reasonAgainst(quest, record, pace, enough, travel, level)
         if seconds == math.huge then
             return L.NEARBY_NO_WAY
         end
-        return L.NEARBY_FAR:format(math.max(1, math.floor(seconds / 60 + 0.5)), Util.FormatNumber(quest.xp or 0))
+        return ns.Style.Reason(quest.questId)
+            or L.NEARBY_FAR:format(math.max(1, math.floor(seconds / 60 + 0.5)), Util.FormatNumber(quest.xp or 0))
     end
     return nil, share
 end

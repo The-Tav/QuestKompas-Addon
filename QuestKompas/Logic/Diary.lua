@@ -2,8 +2,8 @@
 --
 --   * XP per hour, over the last half hour of play and for the whole session
 --   * per level: time, XP, quests, kills and deaths
---   * the route in practice: the XP the plans promised for the time the player spent on them,
---     next to the XP that really came in
+--
+-- How that compares with what the route reckoned with is for ns.Timing and ns.Fights.
 --
 -- Only time at the keyboard counts: nothing runs while the player is away or logged out. New levels
 -- are read from the XP bar itself (its length changes, or it starts over), because the level-up
@@ -17,13 +17,12 @@ Diary.SESSION_BREAK = 1800    -- away for longer than this (logged out): a new s
 Diary.BUCKET_SECONDS = 60     -- the last half hour is kept as this many seconds of play at a time
 Diary.BUCKETS = 30
 Diary.MIN_PACE_SECONDS = 300  -- play to measure before the pace is worth showing
-Diary.MIN_ROUTE_SECONDS = 1200 -- on the route, before promise and result can be compared
+Diary.MIN_LONG_SECONDS = 1200 -- ... and before the pace over two levels is
 Diary.MAX_LEVELS = 70
 
 local saved       -- QuestKompasCharDB.diary
 local listeners = {}
 local lastLook    -- GetTime() of the last look
-local planRate    -- XP per second the route on screen promises, nil without a route
 
 local function newLevel(partial)
     return { seconds = 0, xp = 0, questXp = 0, quests = 0, kills = 0, deaths = 0, partial = partial or nil }
@@ -37,8 +36,9 @@ end
 function Diary.Initialize(savedTable)
     saved = savedTable
     saved.levels = saved.levels or {}
-    saved.route = saved.route or { seconds = 0, planned = 0, earned = 0 }
-    lastLook, planRate = nil, nil
+    -- Up to 1.8.2: the XP that whole plans promised, next to what came in while the first steps of them were done.
+    saved.route = nil
+    lastLook = nil
 end
 
 --- The record of the level the player is on.
@@ -82,12 +82,6 @@ function Diary.OnLevelUp(callback)
     listeners[#listeners + 1] = callback
 end
 
---- What the route on screen promises: all it earns over all its time.
----@param plan table? the plan from ns.Route, nil when none is followed
-function Diary.SetPlan(plan)
-    planRate = plan and plan.earns and plan.seconds and plan.seconds > 0 and plan.earns / plan.seconds or nil
-end
-
 local function bucket()
     local buckets = saved.session.buckets
     local last = buckets[#buckets]
@@ -119,11 +113,6 @@ function Diary.Tick(now, epoch, away)
     record.seconds = record.seconds + seconds
     saved.session.seconds = saved.session.seconds + seconds
     last[1] = last[1] + seconds
-    if planRate then
-        local route = saved.route
-        route.seconds = route.seconds + seconds
-        route.planned = route.planned + planRate * seconds
-    end
 end
 
 local function earn(record, xp)
@@ -131,9 +120,6 @@ local function earn(record, xp)
     saved.session.xp = saved.session.xp + xp
     local last = bucket()
     last[2] = last[2] + xp
-    if planRate then
-        saved.route.earned = saved.route.earned + xp
-    end
 end
 
 --- The XP bar changed.
@@ -217,7 +203,7 @@ function Diary.LongPace()
         local record = saved.levels[level]
         seconds, xp = seconds + (record and record.seconds or 0), xp + (record and record.xp or 0)
     end
-    return seconds >= Diary.MIN_ROUTE_SECONDS and xp / seconds * 3600 or nil
+    return seconds >= Diary.MIN_LONG_SECONDS and xp / seconds * 3600 or nil
 end
 
 --- Seconds of play to the next level at the present pace.
@@ -230,16 +216,6 @@ function Diary.TimeToLevel()
     return (saved.xpMax - saved.xp) / pace * 3600
 end
 
---- How much of what the routes promised really came in: 1 is all of it.
----@return number? share nil until enough is measured
-function Diary.RouteShare()
-    local route = saved and saved.route
-    if not route or route.seconds < Diary.MIN_ROUTE_SECONDS or route.planned <= 0 then
-        return nil
-    end
-    return route.earned / route.planned
-end
-
 --- XP per hour of a level or a session, nil without time on it.
 function Diary.RateOf(record)
     return record and record.seconds > 0 and record.xp / record.seconds * 3600 or nil
@@ -248,11 +224,6 @@ end
 ---@return table? session { seconds, xp, quests, kills }
 function Diary.Session()
     return saved and saved.session
-end
-
----@return table? route { seconds, planned, earned }
-function Diary.Route()
-    return saved and saved.route
 end
 
 --- The levels played with the addon, newest first.

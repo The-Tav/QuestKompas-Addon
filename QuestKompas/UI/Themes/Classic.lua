@@ -6,7 +6,7 @@
 -- colors, metrics and fonts in full. Anything else that a theme leaves out is as here, also a single
 -- surface, bar, number or piece of the map, and `false` means that it has none.
 --
---   name, note     shown in the options and by /qk theme
+--   name, note     names of texts in Locales/, shown in the options and by /qk theme
 --   Prepare        function run before the theme is used: colours that depend on the player
 --   colors         by name; { r, g, b, a? } with 0-1
 --   difficulty     quest names have the game's colour for their level; false on light paper
@@ -17,8 +17,8 @@
 --   headerArt      art for the small buttons, else they are signs
 --   headerButtonText, buttonText     the colour of the words in each state
 --   surfaces       backgrounds and borders by part: window, content (the field), toast, row, label,
---                  button, headerButton, checkbox, and panel for the other windows when they are not to look
---                  like `window`; see Theme.Surface
+--                  button, headerButton, checkbox, radio (one of several), and panel for the other windows
+--                  when they are not to look like `window`; see Theme.Surface
 --   divider        the line across the field: art with a height and its reach beyond the text
 --   flash          art that lights up when a step was done
 --   numbers        the number of a stop in the list ("row"), on the map ("pin") and for the next one
@@ -28,12 +28,12 @@
 -- One more surface, `slot`, is the frame of an action button; see Theme.Slot.
 
 local _, ns = ...
-local L = ns.L
 
 local BUTTON = { 0, 0.625, 0, 0.6875 } -- the part of the file the button fills
 local STONE = "Interface\\FrameGeneral\\UI-Background-Rock"
 local BAR = "Interface\\TargetingFrame\\UI-StatusBar"
 local DISCS = "Interface\\WorldMap\\UI-QuestPoi-NumberIcons"
+local RADIO = "Interface\\Buttons\\UI-RadioButton"
 local HIGHLIGHT = "Interface\\QuestFrame\\UI-QuestTitleHighlight"
 
 -- The discs the game puts on quests on its map: 32 pixels wide, with room around.
@@ -48,8 +48,8 @@ local function dialog(border)
 end
 
 ns.Theme.Register("classic", {
-    name = L.THEME_CLASSIC,
-    note = L.THEME_CLASSIC_NOTE,
+    name = "THEME_CLASSIC",
+    note = "THEME_CLASSIC_NOTE",
     difficulty = true,
     colors = {
         text = { 1, 1, 1 },
@@ -94,7 +94,8 @@ ns.Theme.Register("classic", {
         hud = { object = "SystemFont_Shadow_Med1", shadow = true },
     },
     header = {
-        plate = { game = "Interface\\DialogFrame\\UI-DialogBox-Header", width = 250, height = 62, y = 14 },
+        plate = { game = "Interface\\DialogFrame\\UI-DialogBox-Header", width = 250, height = 62, y = 14,
+            room = 0.41 }, -- the share of the width with room for words; a longer title makes it wider
         centered = true, titleX = 0, titleY = -4, closeX = -20, closeY = -20, collapseX = -38,
     },
     headerArt = {
@@ -140,6 +141,12 @@ ns.Theme.Register("classic", {
                 when = { hover = true, checkedHover = true } },
             { game = "Interface\\Buttons\\UI-CheckBox-Check", inset = -4,
                 when = { checked = true, checkedHover = true } },
+        },
+        radio = { -- the ring, the dot and the light on one file
+            { game = RADIO, coords = { 0, 0.25, 0, 1 } },
+            { game = RADIO, coords = { 0.25, 0.5, 0, 1 }, when = { checked = true, checkedHover = true } },
+            { game = RADIO, coords = { 0.5, 0.75, 0, 1 }, blend = "ADD",
+                when = { hover = true, checkedHover = true } },
         },
     },
     divider = { game = "Interface\\ClassTrainerFrame\\UI-ClassTrainer-HorizontalBar",

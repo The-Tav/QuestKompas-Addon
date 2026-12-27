@@ -1,9 +1,9 @@
 -- Learns how this player actually plays, so the route's time estimates fit them:
 --   * moving speed: sampled every tick while moving (not on a flight path)
 --   * seconds per thing to pick up, and kills per item that creatures carry: from the progress of quest objectives
---   * seconds from one kill to the next at one place, rests included: what farming is judged by
 --   * XP per kill, against the Classic rule: Forever's own numbers show up here
--- All are kept as slow moving averages in the account SavedVariables and fed into ns.Route.
+-- All are kept as slow moving averages in the account SavedVariables and fed into ns.Route. What fighting takes is
+-- each character's own: see ns.Fights.
 
 local _, ns = ...
 local Learning = ns.NewModule("Learning")
@@ -18,12 +18,9 @@ Learning.DROP_SECONDS = 300         -- so long without the item is a break, or w
 Learning.DROP_RANGE = { 1, 12 }     -- kills per item worth learning from
 Learning.ALPHA_KILL = 0.1
 Learning.KILL_RANGE = { 0.2, 4 }    -- of the Classic XP; outside it, it was a quest or a discovery
-Learning.ALPHA_PACE = 0.05
-Learning.PACE_SECONDS = 120         -- longer than this between two kills is a break
-Learning.PACE_YARDS = 100           -- further than this between two kills is travel
 Learning.TURN_IN_SECONDS = 3        -- XP this soon after a turn-in is the quest's
 Learning.LIMITS = { runSpeed = { 5, 30 }, secondsPerThing = { 4, 60 },
-    secondsPerKill = { 4, 90 }, killsPerItem = { 1, 4 }, flySpeed = { 10, 80 } }
+    killsPerItem = { 1, 4 }, flySpeed = { 10, 80 } }
 
 local stats
 local lastPosition, lastPositionTime
@@ -43,11 +40,10 @@ local function clamp(value, range)
 end
 
 local function apply()
-    ns.Route.RUN_SPEED = clamp(stats.runSpeed, Learning.LIMITS.runSpeed)
+    ns.Route.RUN_SPEED = clamp(stats.runSpeed, Learning.LIMITS.runSpeed) / ns.Timing.Walking()
     ns.Route.SECONDS_PER_UNIT = clamp(stats.secondsPerThing, Learning.LIMITS.secondsPerThing)
     ns.Effort.KILLS_PER_ITEM = clamp(stats.killsPerItem, Learning.LIMITS.killsPerItem)
     ns.Xp.KILL_FACTOR = clamp(stats.killFactor, Learning.KILL_RANGE)
-    ns.Farming.SECONDS_PER_KILL = clamp(stats.secondsPerKill, Learning.LIMITS.secondsPerKill)
     ns.Travel.FLY_SPEED = clamp(stats.flySpeed, Learning.LIMITS.flySpeed)
 end
 
@@ -66,8 +62,8 @@ function Learning.Initialize(saved)
     stats.flySamples = stats.flySamples or 0
     stats.killFactor = stats.killFactor or 1
     stats.killSamples = stats.killSamples or 0
-    stats.secondsPerKill = stats.secondsPerKill or ns.Farming.SECONDS_PER_KILL
-    stats.paceSamples = stats.paceSamples or 0
+    -- Up to 1.8.2 the time per kill was one number for all characters and all levels of creature.
+    stats.secondsPerKill, stats.paceSamples = nil, nil
     apply()
 end
 
@@ -159,23 +155,6 @@ function Learning.SampleQuestLog(active, now, kindOf)
 end
 
 local turnedInAt = -math.huge
-local lastKill -- { now, position }
-
---- The time since the last kill, when it was made close by and there was no break in between.
---- Two kills in one fight count too (0 seconds for the second), or groups would look slow.
-local function samplePace(now)
-    local seconds = lastKill and now - lastKill.now
-    if seconds and seconds <= Learning.PACE_SECONDS and lastPosition and lastKill.position
-        and lastPosition.continent == lastKill.position.continent
-        and ns.Util.Distance(lastPosition.wx, lastPosition.wy, lastKill.position.wx, lastKill.position.wy)
-            <= Learning.PACE_YARDS then
-        -- A plain average at first, so the first kills weigh the same.
-        local alpha = math.max(Learning.ALPHA_PACE, 1 / (stats.paceSamples + 1))
-        stats.secondsPerKill = stats.secondsPerKill + alpha * (seconds - stats.secondsPerKill)
-        stats.paceSamples = stats.paceSamples + 1
-    end
-    lastKill = { now = now, position = lastPosition }
-end
 
 function Learning.TurnedIn(now)
     turnedInAt = now
@@ -203,7 +182,7 @@ function Learning.SampleXp(gained, level, now, restFactor)
         kills = kills + 1
         stats.killFactor = Learning.Ema(stats.killFactor, factor, Learning.ALPHA_KILL, stats.killSamples)
         stats.killSamples = stats.killSamples + 1
-        samplePace(now)
+        ns.Fights.Killed(now, level)
         apply()
     end
 end

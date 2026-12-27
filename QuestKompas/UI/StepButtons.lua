@@ -26,10 +26,12 @@ local driver
 local sinceCheck = math.huge
 local near = false
 
--- The names the game's key bindings show.
-_G.BINDING_HEADER_QUESTKOMPAS = L.TITLE
-_G["BINDING_NAME_" .. BINDING:format("QuestKompasItemButton")] = L.BINDING_ITEM
-_G["BINDING_NAME_" .. BINDING:format("QuestKompasTargetButton")] = L.BINDING_TARGET
+--- The names the game's key bindings show. From ADDON_LOADED, before the game makes its list of them.
+function StepButtons.NameKeys()
+    _G.BINDING_HEADER_QUESTKOMPAS = L.TITLE
+    _G["BINDING_NAME_" .. BINDING:format("QuestKompasItemButton")] = L.BINDING_ITEM
+    _G["BINDING_NAME_" .. BINDING:format("QuestKompasTargetButton")] = L.BINDING_TARGET
+end
 
 --- Opens the game's key bindings at ours.
 local function chooseKeys()

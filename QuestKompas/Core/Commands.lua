@@ -33,9 +33,11 @@ local function printStatus()
         Util.Print(L.STATUS_LINE_LEARNED:format(
             ns.Route.RUN_SPEED, stats.speedSamples, ns.Route.SECONDS_PER_UNIT, stats.thingSamples,
             ns.Effort.KILLS_PER_ITEM, stats.dropSamples))
-        Util.Print(L.STATUS_LINE_FARMING:format(ns.Farming.SECONDS_PER_KILL, stats.paceSamples or 0,
-            ns.Farming.MIN_KILLS))
     end
+    local fights, time = ns.Fights.Report(), ns.Timing.Report()
+    Util.Print(L.STATUS_LINE_FIGHTS:format(fights.seconds, ns.Fights.USUAL_SECONDS, fights.kills, fights.died))
+    Util.Print(time and L.STATUS_LINE_TIMING:format(ns.Diary.Duration(time.due), ns.Diary.Duration(time.took))
+        or L.STATUS_LINE_TIMING_WAIT:format(math.floor(ns.Timing.Measured() / 60), ns.Timing.REPORT_SECONDS / 60))
     Util.Print(L.STATUS_LINE_FLIGHTS:format(ns.FlightPoints.Count()))
     if ns.Hearth then
         Util.Print(L.STATUS_LINE_HEARTH:format(ns.Hearth.Describe(GetTime())))
@@ -53,6 +55,12 @@ local function printStatus()
 end
 
 local function report()
+    local kind, damage, source, known, silent = ns.Weapons.Check()
+    if damage and damage > 0 then
+        Util.Print(L.REPORT_WEAPON:format(Util.FormatDecimal(damage, 1), source, known, silent))
+    elseif kind and not damage then
+        Util.Print(L.REPORT_NO_WEAPON)
+    end
     local player = ns.Zones.GetPlayerPosition()
     local findings = ns.Report.Collect(player and player.uiMapId)
     if #findings == 0 then
@@ -156,6 +164,10 @@ local function cleanup()
     ns.CleanupFrame.Toggle()
 end
 
+local function setup()
+    ns.WelcomeFrame.Toggle()
+end
+
 local function reset()
     ns.Settings.ResetHiddenAndSkipped()
     ns.Cleanup.Forget()
@@ -173,12 +185,12 @@ local function why(argument)
     Util.Print(ns.Planner.Explain(questId))
 end
 
---- What can be done by itself, in the order the menu and "/qk auto" show it.
+--- What can be done by itself, in the order the menu and "/qk auto" show it, with the names of its texts.
 Commands.AUTOMATIC = {
-    { name = "accept", key = "autoAccept", label = L.OPT_AUTOACCEPT },
-    { name = "turnin", key = "autoTurnIn", label = L.OPT_AUTOTURNIN },
-    { name = "sell", key = "autoSell", label = L.OPT_AUTOSELL },
-    { name = "repair", key = "autoRepair", label = L.OPT_AUTOREPAIR },
+    { name = "accept", key = "autoAccept", label = "OPT_AUTOACCEPT", tooltip = "OPT_AUTOACCEPT_TT" },
+    { name = "turnin", key = "autoTurnIn", label = "OPT_AUTOTURNIN", tooltip = "OPT_AUTOTURNIN_TT" },
+    { name = "sell", key = "autoSell", label = "OPT_AUTOSELL", tooltip = "OPT_AUTOSELL_TT" },
+    { name = "repair", key = "autoRepair", label = "OPT_AUTOREPAIR", tooltip = "OPT_AUTOREPAIR_TT" },
 }
 
 --- "/qk auto" lists what is on, "/qk auto repair" switches one of them.
@@ -187,13 +199,13 @@ local function automatic(argument)
         if spec.name == argument:lower() then
             local enabled = not ns.Settings.Get(spec.key)
             ns.Settings.Set(spec.key, enabled)
-            Util.Print(L.CMD_AUTO_SET:format(spec.label, enabled and L.ON or L.OFF))
+            Util.Print(L.CMD_AUTO_SET:format(L[spec.label], enabled and L.ON or L.OFF))
             return
         end
     end
     Util.Print(L.CMD_AUTO_LIST)
     for _, spec in ipairs(Commands.AUTOMATIC) do
-        Util.Print(("  %s: %s, %s"):format(spec.name, spec.label, ns.Settings.Get(spec.key) and L.ON or L.OFF))
+        Util.Print(("  %s: %s, %s"):format(spec.name, L[spec.label], ns.Settings.Get(spec.key) and L.ON or L.OFF))
     end
 end
 
@@ -211,13 +223,58 @@ local function theme(argument)
     local key = argument ~= "" and Theme.Find(argument)
     if key then
         ns.Settings.Set("theme", key)
-        Util.Print(L.CMD_THEME_SET:format(Theme.Get(key).name))
+        Util.Print(L.CMD_THEME_SET:format(L[Theme.Get(key).name]))
         return
     end
     Util.Print(L.CMD_THEME_LIST)
     for _, name in ipairs(Theme.Keys()) do
         local entry = Theme.Get(name)
-        Util.Print(("  %s%s: %s"):format(entry.name, name == Theme.Current() and L.CMD_THEME_NOW or "", entry.note))
+        Util.Print(("  %s%s: %s"):format(L[entry.name], name == Theme.Current() and L.CMD_THEME_NOW or "",
+            L[entry.note]))
+    end
+end
+
+--- "/qk language" lists the languages, "/qk language dansk" changes to one.
+local function language(argument)
+    local Language = ns.Language
+    local key = argument ~= "" and Language.Find(argument)
+    if key then
+        ns.Settings.Set("language", key)
+        Util.Print(L.CMD_LANGUAGE_SET:format(L[Language.Get(key).name]))
+        return
+    end
+    Util.Print(L.CMD_LANGUAGE_LIST)
+    for _, name in ipairs(Language.Keys()) do
+        local entry = Language.Get(name)
+        Util.Print(("  %s: %s%s. %s"):format(entry.word, L[entry.name],
+            name == Language.Current() and L.CMD_THEME_NOW or "", L[entry.note]))
+    end
+end
+
+--- "/qk style" lists the ways to level, "/qk style zone" changes to one, and "/qk style here" makes the zone the
+--- player is in the one to finish.
+local function style(argument)
+    local Style = ns.Style
+    if argument:lower() == "here" then
+        local player = ns.Zones.GetPlayerPosition()
+        if not Style.OfferHere(player and player.uiMapId) then
+            Util.Print(Style.Current() == Style.DEFAULT and L.STYLE_HERE_FAST or L.STYLE_HERE_ALREADY)
+        else
+            Style.FinishHere()
+        end
+        return
+    end
+    local key = argument ~= "" and Style.Find(argument)
+    if key then
+        ns.Settings.Set("playStyle", key)
+        Util.Print(L.CMD_STYLE_SET:format(L[Style.Get(key).name], L[Style.Get(key).note]))
+        return
+    end
+    Util.Print(L.CMD_STYLE_LIST)
+    for _, name in ipairs(Style.Keys()) do
+        local entry = Style.Get(name)
+        Util.Print(("  %s: %s%s. %s"):format(name, L[entry.name], name == Style.Current() and L.CMD_THEME_NOW or "",
+            L[entry.note]))
     end
 end
 
@@ -243,6 +300,7 @@ local handlers = {
     map = toggleMapRoute, kort = toggleMapRoute,
     stats = diary, diary = diary, dagbog = diary,
     cleanup = cleanup, clean = cleanup, tidy = cleanup, ryd = cleanup, oprydning = cleanup,
+    setup = setup, welcome = setup, start = setup, velkommen = setup,
     dungeons = dungeons, dungeon = dungeons,
     group = group, gruppe = group,
     compact = toggleCompact, kompakt = toggleCompact,
@@ -250,6 +308,8 @@ local handlers = {
     auto = automatic, automatic = automatic, automatisk = automatic,
     options = openOptions, indstillinger = openOptions,
     theme = theme, themes = theme, tema = theme,
+    style = style, stil = style,
+    language = language, sprog = language,
     reset = reset, nulstil = reset,
     why = why, hvorfor = why,
     zones = zones, zoner = zones,

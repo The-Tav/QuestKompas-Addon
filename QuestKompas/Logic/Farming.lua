@@ -11,8 +11,7 @@ local Farming = ns.NewModule("Farming")
 
 local Util = ns.Util
 
-Farming.SECONDS_PER_KILL = 25  -- from one kill to the next, rests included (learned, see ns.Learning)
-Farming.MIN_KILLS = 20         -- kills to measure before farming may push quests aside
+Farming.SECONDS_PER_KILL = 25  -- from one kill to the next, rests and deaths included (measured, see ns.Fights)
 Farming.LEVELS_BELOW = 5       -- how far below the player a creature may be
 Farming.LEVELS_ABOVE = 1
 Farming.DANGER_LEVELS = 4      -- higher ones than that are counted as danger up to this much further
@@ -239,7 +238,7 @@ function Farming.Quests(player, options)
         local place = entry.place
         if index <= Farming.MAX_CHOICES or (options.keep and options.keep[place.key]) then
             local action = { key = place.key, kind = "farm", questId = place.key, names = place.names,
-                title = table.concat(place.names, ", ", 1, math.min(2, #place.names)) }
+                title = table.concat(place.names, ns.L.COMMA, 1, math.min(2, #place.names)) }
             local stop = { kind = "farm", point = place.point, action = action }
             local quest = { questId = place.key, farm = true, stops = { stop } }
             function quest.resize(earned)
@@ -260,6 +259,5 @@ end
 --- Enough kills measured to say that farming beats a quest?
 ---@return boolean
 function Farming.IsMeasured()
-    local stats = ns.Learning.Stats()
-    return stats ~= nil and (stats.paceSamples or 0) >= Farming.MIN_KILLS
+    return ns.Fights.IsMeasured()
 end

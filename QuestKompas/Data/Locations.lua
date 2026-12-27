@@ -13,6 +13,11 @@ Locations.MAX_POINTS_PER_ITEM = 400
 --- What even more creatures have is found all over the world, now and then, and nowhere in particular.
 Locations.MAX_ITEM_SOURCES = 100
 
+local CAPITAL_OF = {
+    [1453] = "Alliance", [1455] = "Alliance", [1457] = "Alliance", -- Stormwind City, Ironforge, Darnassus
+    [1454] = "Horde", [1456] = "Horde", [1458] = "Horde",          -- Orgrimmar, Thunder Bluff, Undercity
+}
+
 local cache = { npc = {}, object = {}, item = {} }
 local asked = {} -- [npcId] = { [itemId] = true }: what quests could have the player buy from whom
 
@@ -226,17 +231,27 @@ end
 
 --- Quest givers or finishers: {npcIds?, objectIds?, itemIds?}. Item starters are skipped:
 --- an item that starts a quest drops somewhere and is not a place to walk to on purpose.
+--- Neither is the other side's capital, whoever stands there: a few quests are open to both sides, and their giver
+--- greets everybody, but the guards do not.
 ---@return table[] points
 function Locations.ForQuestGivers(givers)
-    local points = {}
+    local points, faction = {}, ns.PlayerState.state.faction
     if not givers then
         return points
     end
+    local function append(places)
+        for i = 1, #places do
+            local side = CAPITAL_OF[places[i].uiMapId]
+            if not side or side == faction then
+                points[#points + 1] = places[i]
+            end
+        end
+    end
     for _, npcId in ipairs(Locations.OwnGivers(givers)) do
-        appendAll(points, Locations.ForNpc(npcId))
+        append(Locations.ForNpc(npcId))
     end
     for _, objectId in ipairs(givers[2] or {}) do
-        appendAll(points, Locations.ForObject(objectId))
+        append(Locations.ForObject(objectId))
     end
     return points
 end

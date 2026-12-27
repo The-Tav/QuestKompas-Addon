@@ -1,10 +1,36 @@
--- User-facing strings. English is the addon's language regardless of client locale.
--- Quest and NPC names come from QuestieDB in the client's locale.
+-- Everything the player reads, in English. The other files in this folder put the player's language over it, so a
+-- text that is missing there shows in English. Every text here must be in all of them: tests/spec/locales_spec.lua.
+-- Quest and NPC names come from QuestieDB in the client's language.
+--
+--   %s and %d       stay in this order in every language; the Lua of the game's client could move them, but not that
+--                   of the tests
+--   |4one:many;     the client picks the word that goes with the number before it. Russian has three:
+--                   |4one:few:many;
+--   /qk ...         commands and the words after them are the same in every language
 
 local _, ns = ...
 
+ns.locale = GetLocale and GetLocale() or "enUS"
+--- Whether the client has another language than English, and with it the names from QuestieDB and the game.
+ns.translated = ns.locale:find("^en") == nil
+
+--- The languages the game does not come in, for the player to choose: see Core/Language.lua. [locale] = texts
+ns.chosenTexts = {}
+
+--- For the files of the other languages.
+---@param texts table<string, any>
+function ns.Translate(texts)
+    for key, text in pairs(texts) do
+        ns.L[key] = text
+    end
+end
+
 ns.L = {
     TITLE = "QuestKompas",
+    COMMA = ", ", -- between the parts of a list
+
+    QUESTIEDB_MISSING = "QuestieDB is not installed, is turned off or is too old. Install or update QuestieDB.",
+    QUESTIEDB_REFUSED = "QuestieDB turned us down (%s).",
 
     -- A step of the route, see UI/Steps.lua. "[10+] Name" is how the game's quest log writes a quest.
     QUEST_TITLE = "[%d%s] %s",
@@ -49,7 +75,7 @@ ns.L = {
     WAY_ROUND = "You did not get past this spot, so the route now goes round it.",
 
     LIST_ROUTE = "Route",
-    LIST_ROUTE_INFO = "%d stops, %d min",
+    LIST_ROUTE_INFO = "%d |4stop:stops;, %d min",
     LIST_NEXT = "Next",
     ROUTE_FLY = "fly",
     ROUTE_HEARTH = "hearth",
@@ -59,10 +85,13 @@ ns.L = {
     HEARTH_HINT = "Use your Hearthstone (%s)",
     TRANSPORT_HINT = "Take the %s from %s to %s",
     FLY_TRANSPORT_HINT = "Fly from %s to %s, then take the %s from %s to %s",
+    PORTAL_HINT = "Take the portal from %s to %s, in the building by the dock",
+    ONWARD_HINT = "%s, then the %s to %s",
     TRANSPORT_boat = "boat",
     TRANSPORT_zeppelin = "zeppelin",
     TRANSPORT_skyship = "skyship",
     TRANSPORT_tram = "tram",
+    TRANSPORT_portal = "portal",
     FLIGHT_BUTTON = "Fly to %s",
     FLIGHT_BUTTON_FOR = "For %s",
     FLIGHTPATH_DETAIL = "Learn the flight path",
@@ -98,9 +127,31 @@ ns.L = {
     DIARY_PACE_TT = "From your last half hour of play.",
     DIARY_NEXT = "Time to level %d",
     DIARY_SESSION = "Played this session",
-    DIARY_ROUTE = "XP earned against the plan",
-    DIARY_ROUTE_TT = "How much of the XP the route promised you really got, over %s of play.",
-    DIARY_ROUTE_WAIT = "The route compares its plan with the XP you get. It takes %d min of play, %d so far.",
+    DIARY_MEASURED = "Measured while you play",
+    DIARY_ROUTE = "On the route",
+    DIARY_OF_PLAN = "%s XP/h, plan %s",
+    DIARY_ROUTE_TT = "The route reckoned with %s for the steps you have done. They took you %s.",
+    DIARY_ROUTE_WAIT = "The route compares its plan with the time your steps take. It takes %d min of play, %d so"
+        .. " far.",
+    DIARY_FIGHT = "Time per fight",
+    DIARY_FIGHT_PARTY = "Time per fight in a party",
+    DIARY_FIGHT_SECONDS = "%d sec, began at %d",
+    DIARY_FIGHT_TT = "One creature of your own level and the rest after it, from %d kills. The route began with %d"
+        .. " sec and now plans with yours.",
+    DIARY_FIGHT_WAIT = "The route plans with %d sec for one creature and the rest after it. It learns yours from your"
+        .. " kills. %d so far, and it takes %d.",
+    DIARY_DEATHS_LINE = "Deaths",
+    DIARY_DEATHS_IN = "%d in %d kills",
+    DIARY_DEATHS_TT = "The route plans with one death in %d fights against creatures of your own level, and more"
+        .. " against higher ones. It began with one in %d and goes by yours. A death costs you about %s.",
+    DIARY_WAYS = "Getting around",
+    DIARY_WAYS_LONGER = "%d%% longer",
+    DIARY_WAYS_SHORTER = "%d%% shorter",
+    DIARY_WAYS_SAME = "as planned",
+    DIARY_WAYS_TT = "How long the way from step to step takes you, against the distance and your speed. Fights on the"
+        .. " road and ways around hills count too. The route plans with it, and with %d sec at a quest giver.",
+    DIARY_WAYS_WAIT = "The route compares the time you are on your way with the distance and your speed. It takes"
+        .. " %d min, %d so far.",
     DIARY_LEVELS = "Time per level",
     PACE_NEXT = "Level %d in %s",
     LEVELUP_TOOK = "Level %d took %s",
@@ -117,7 +168,7 @@ ns.L = {
     TOWN_REPAIR_BROKEN = "Repair, one item is broken",
     TOWN_SELL_ONE = "Sell 1 grey item",
     TOWN_SELL = "Sell %d grey items",
-    TOWN_BAGS = "Make room, %d bag slots free",
+    TOWN_BAGS = "Make room, %d bag |4slot:slots; free",
     TOWN_FOOD = "Food, %d left",
     TOWN_FOOD_NONE = "Food, none left",
     TOWN_DRINK = "Drink, %d left",
@@ -129,14 +180,14 @@ ns.L = {
 
     -- What a quest gives.
     REWARD_SELLS = "Sells for the most of these",
-    REWARD_WEAPON = "Hits harder than your weapon: %.1f damage per second, yours has %.1f",
-    REWARD_FIRST_WEAPON = "You have no weapon like this yet: %.1f damage per second",
+    REWARD_WEAPON = "Hits harder than your weapon: %s damage per second, yours has %s",
+    REWARD_FIRST_WEAPON = "You have no weapon like this yet: %s damage per second",
 
     -- Items that quests need, and what is done at merchants.
     ITEM_NEEDED = "Needed for %s",
     ITEM_NEEDED_LATER = "Needed later for %s",
     ITEM_COUNT = "%s (%d/%d)",
-    ITEM_MORE = "and %d more quests",
+    ITEM_MORE = "and %d more |4quest:quests;",
     MERCHANT_SOLD_ONE = "Sold 1 grey item for %s.",
     MERCHANT_SOLD = "Sold %d grey items for %s.",
     MERCHANT_REPAIRED = "Repaired for %s.",
@@ -152,10 +203,12 @@ ns.L = {
     TAKE_ALONG = "take it with you for later",
     -- Behind the name of a step.
     NOTE_ESCORT = "an escort, it begins when you take it",
+    NOTE_WEAPON = "gives a better weapon: %s damage per second, yours has %s",
+    NOTE_FIRST_WEAPON = "gives a weapon you do not have yet: %s damage per second",
     NOTE_ASIDE = "on the way to %s",
     NOTE_SCARCE = "only a few in stock, so it may be sold out",
     NOTE_ESCORT_NOW = "stay close to them, this is where it ends",
-    NEARBY_MORE = "%d quests here are left out",
+    NEARBY_MORE = "%d |4quest here is:quests here are; left out",
     NEARBY_LINE = "%s: %s",
     NEARBY_HARD = "Too hard until level %d",
     NEARBY_LATER = "Better from level %d",
@@ -177,9 +230,25 @@ ns.L = {
     VERDICT_SLOW = "It goes much slower than it should, so not now",
     VERDICT_GREY = "Too low for you, it pays next to nothing",
 
+    -- How the player wants to level (Logic/Style.lua)
+    STYLE_FAST = "As fast as possible",
+    STYLE_FAST_NOTE = "Goes wherever you get the most XP for your time, also when that is another zone.",
+    STYLE_BALANCED = "Balanced",
+    STYLE_BALANCED_NOTE = "Stays in a zone a while longer, and moves on when another one is clearly better.",
+    STYLE_ZONE = "Finish the zone",
+    STYLE_ZONE_NOTE = "Does everything worth doing in a zone before it goes on to the next.",
+    STYLE_FIRST = "%s comes first", -- the zone that is being finished
+    STYLE_LATER = "Comes later, the route is full for now",
+    STYLE_LEFT = "Finishing %s: %d |4quest:quests; to do",
+    STYLE_DONE = "%s is done for now. %s comes next.",
+    STYLE_HERE = "Stay in %s instead",
+    STYLE_HERE_FAST = "Choose a play style first: /qk style balanced or /qk style zone.",
+    STYLE_HERE_ALREADY = "This is the zone the route stays in already.",
+    STYLE_NOTHING = "There is nothing for your level to do in %s right now.",
+
     -- Cleaning up the quest log, see Logic/Cleanup.lua.
     CLEANUP_TITLE = "Clean up quest log",
-    CLEANUP_OFFER = "%d quests in your log are not worth doing",
+    CLEANUP_OFFER = "%d |4quest in your log is:quests in your log are; not worth doing",
     CLEANUP_OFFER_SECOND = "Click to see them and choose",
     CLEANUP_OFFER_TT = "You choose which to abandon, and nothing happens until you confirm. This is only offered once."
         .. " Later you find it in the right-click menu and with /qk cleanup.",
@@ -205,7 +274,7 @@ ns.L = {
     CLEANUP_LEADS = "leads to %s",
     CLEANUP_LEADS_ON = "the next part is worth having",
     CLEANUP_GONE = "can't be taken again",
-    CLEANUP_CHAIN = "Leads to %s, %d quests further on",
+    CLEANUP_CHAIN = "Leads to %s, %d |4quest:quests; further on",
     CLEANUP_FROM_ITEM = "Starts from %s, may be hard to get again",
     CLEANUP_FROM_AN_ITEM = "Starts from an item, may be hard to get again",
     CLEANUP_NO_GIVER = "Not known where to take it again",
@@ -234,6 +303,20 @@ ns.L = {
     CLEANUP_LEFT_ONE = "%d quest could not be abandoned and is still in your log.",
     CLEANUP_LEFT = "%d quests could not be abandoned and are still in your log.",
 
+    -- The start window for new players, see UI/WelcomeFrame.lua
+    WELCOME_TITLE = "Set up QuestKompas",
+    WELCOME_INTRO = "What you click takes effect at once. You can change all of it later with /qk options.",
+    WELCOME_AUTOMATIC = "Automatically",
+    WELCOME_LOG = "Your quest log",
+    WELCOME_CLEANUP_TT = "When you click Done, a list opens with the quests that are not worth doing. You choose which"
+        .. " to abandon, and nothing happens until you confirm.",
+    WELCOME_CLEANUP_ONE = "%d quest in it is not worth doing. You choose whether to abandon it.",
+    WELCOME_CLEANUP_SOME = "%d quests in it are not worth doing. You choose which to abandon.",
+    WELCOME_CLEANUP_MAYBE = "See if there are quests that are not worth doing. You choose which to abandon.",
+    WELCOME_CLEANUP_NONE = "The quests in it are worth keeping.",
+    WELCOME_DONE = "Done",
+    WELCOME_AGAIN = "ready to go. /qk setup opens the choices again, and /qk options has all the settings.",
+
     -- Dungeons.
     DUNGEON_PAYS = "%s is worth doing now",
     DUNGEON_ALMOST_ONE = "%s: pick up %d quest first",
@@ -241,6 +324,7 @@ ns.L = {
     DUNGEON_FETCH = "Pick up: %s",
     DUNGEON_QUEST = "%d quest",
     DUNGEON_QUESTS = "%d quests",
+    DUNGEON_WEAPON = "a better weapon",
     DUNGEON_GROUP = "needs a group",
     DUNGEON_MEASURED = "The time is measured on your own dungeon runs.",
     DUNGEON_ASSUMED = "The time is a guess (an hour inside) until you have done a run with QuestKompas.",
@@ -273,13 +357,17 @@ ns.L = {
     STATUS_LOADING = "Loading quest data ...",
     STATUS_NO_POSITION = "Your position can't be read here (for example in an instance).",
     STATUS_NOTHING = "Nothing to suggest right now. Try another zone, or check /qk why.",
-    STATUS_UNKNOWN_LOCATIONS = "%d quest objectives without a known location",
+    STATUS_UNKNOWN_LOCATIONS = "%d quest |4objective:objectives; without a known location",
     STATUS_LOG_FULL = "Your quest log is full (%d/%d). Hand in or drop a quest to take a new one.",
     STATUS_LOG_CLEANUP = "/qk cleanup finds some to abandon.",
-    NEXT_ZONE = "Next zone: %s (%d quests, %s XP)",
-    NEXT_ZONE_PLANNED = "The route goes on to %s (%d quests, %s XP)",
+    NEXT_ZONE = "Next zone: %s (%d |4quest:quests;, %s XP)",
+    NEXT_ZONE_PLANNED = "The route goes on to %s (%d |4quest:quests;, %s XP)",
     HEARTH_ADVICE = "Set your Hearthstone at %s (%s)",
     STARTUP_FAILED = "Start-up failed, so the window is missing. Please pass on this error:",
+    REPORT_WEAPON = "Your weapon: %s damage per second (source: %s). Among rewards and bags: %d weapons known, %d the"
+        .. " game says nothing about.",
+    REPORT_NO_WEAPON = "The game does not say what damage your weapon does, so better ones among the rewards don't"
+        .. " count.",
     REPORT_HEADER = "Data gaps here (%d):",
     REPORT_NONE = "No data gaps found on this map.",
     REPORT_SAVED = "Saved in SavedVariables (QuestKompasDB.report), %d in total.",
@@ -291,7 +379,7 @@ ns.L = {
     REPORT_no_objective = "objective without a known location: %s",
     REPORT_AT = ", the game shows it at %.1f, %.1f",
     ZONES_HEADER = "Zones with quests you can take now:",
-    ZONES_LINE = "%s: %d quests, %s XP",
+    ZONES_LINE = "%s: %d |4quest:quests;, %s XP",
     ZONES_NONE = "No quests to take right now.",
     MAP_IN_COMBAT = "The map can't be opened in combat.",
 
@@ -354,6 +442,7 @@ ns.L = {
     MENU_RESET = "Show hidden quests again",
     MENU_AUTOMATIC = "Quest givers and merchants",
     MENU_THEME = "Theme",
+    MENU_STYLE = "Play style",
     MENU_OPTIONS = "Options ...",
     MENU_CLOSE = "Hide window",
 
@@ -368,6 +457,9 @@ ns.L = {
     MAPBUTTON_MENU = "Right-click: more choices",
 
     OPT_SECTION_LOOK = "Look",
+    OPT_LANGUAGE = "Language",
+    OPT_LANGUAGE_TT = "What QuestKompas is written in. The names of quests, people and places come from the game and stay"
+        .. " as they are.",
     OPT_THEME = "Theme",
     OPT_THEME_TT = "How the window, the arrow and the route on the maps look. It changes at once.",
     OPT_SECTION_MAP = "Map",
@@ -414,6 +506,12 @@ ns.L = {
     OPT_LOCKED_TT = "The window and the arrow can't be dragged while locked.",
     OPT_ROUTE = "Plan a route",
     OPT_ROUTE_TT = "Plan the next quests as one route (pick up, do, turn in) instead of only the nearest step.",
+    OPT_STYLE = "Play style",
+    OPT_STYLE_TT = "How long the route stays in a zone. Not everybody wants to move on because another zone pays"
+        .. " a little more. You can change it at any time.",
+    OPT_WEAPONQUESTS = "Better weapons early",
+    OPT_WEAPONQUESTS_TT = "Let a quest count for more when it gives a weapon that hits harder than yours, because every"
+        .. " fight after it is shorter. The step says so. Which reward to take is up to you.",
     OPT_FARMING = "Suggest farming",
     OPT_FARMING_TT = "Let the route stop at a place with many creatures when killing them is worth more XP"
         .. " than walking on, for example to reach the level that opens new quests."
@@ -493,6 +591,14 @@ ns.L = {
     THEME_PIXEL_NOTE = "Flat and compact with thin lines, in the colour of your class.",
     THEME_FACTION = "Horde & Alliance",
     THEME_FACTION_NOTE = "The frame and crest of your own side.",
+    LANGUAGE_GAME = "Same as the game",
+    LANGUAGE_GAME_NOTE = "The language your game is in, if QuestKompas has it, and else English.",
+    LANGUAGE_DANISH = "Dansk",
+    LANGUAGE_DANISH_NOTE = "Danish. The names of quests, people and places stay as they are in the game.",
+    LANGUAGE_RELOAD = "QuestKompas changes language when the interface is loaded again. Do that now?",
+    LANGUAGE_NOW = "Reload",
+    LANGUAGE_LATER = "Later",
+    LANGUAGE_WAITS = "The language changes the next time you log in or type /reload.",
 
     LOGIN_NAME = "QuestKompas by The-Tav",
     LOGIN_COMMANDS = "/qk: window, /qk options: settings, /qk auto: quests and merchants, /qk help: the rest",
@@ -502,6 +608,7 @@ ns.L = {
         "/qk arrow - show or hide the direction arrow",
         "/qk waypoint - turn the automatic waypoint on or off",
         "/qk route - switch between a route and the nearest step",
+        "/qk style <fast, balanced or zone> - how long to stay in a zone; without a word, list them",
         "/qk map - show or hide the walking route on the world map",
         "/qk stats - show your XP per hour and the time per level",
         "/qk cleanup - find quests in your log that are not worth doing, and abandon them if you want",
@@ -511,7 +618,9 @@ ns.L = {
         "/qk lock - lock or unlock the window and arrow",
         "/qk auto <accept, turnin, sell or repair> - do it by itself or not; without a word, list them",
         "/qk options - open the options",
+        "/qk setup - open the window from the first time again: language, theme, play style, automatic things and log",
         "/qk theme <name> - change how it looks; without a name, list the themes",
+        "/qk language <game or dansk> - the language of the texts; without a word, list them",
         "/qk reset - show hidden and skipped quests again",
         "/qk why <quest id> - explain why a quest is (not) suggested",
         "/qk zones - show which zones have the most quests for you",
@@ -526,8 +635,12 @@ ns.L = {
     CMD_SHOWARROW_OFF = "Direction arrow is hidden.",
     CMD_PATHS = "Learned paths: %d places (max %d). Learning is %s.",
     CMD_RESET = "Hidden and skipped quests are shown again.",
+    CMD_STYLE_SET = "Play style: %s. %s",
+    CMD_STYLE_LIST = "Choose with /qk style <word>:",
     CMD_THEME_SET = "Theme: %s.",
     CMD_THEME_LIST = "Choose with /qk theme <name>:",
+    CMD_LANGUAGE_SET = "Language: %s.",
+    CMD_LANGUAGE_LIST = "Choose with /qk language <word>:",
     CMD_THEME_NOW = " (in use)",
     CMD_AUTO_SET = "%s: %s.",
     CMD_AUTO_LIST = "Done by itself at quest givers and merchants. Switch with /qk auto <word>:",
@@ -558,7 +671,10 @@ ns.L = {
     STATUS_LINE_OFFERS = "The game's own quest offers that the QuestieDB scan missed: %d",
     STATUS_LINE_QUESTIE = "Questie as a second opinion: %s",
     STATUS_LINE_LEARNED = "Learned pace: %.1f yd/s (%d samples), %.0f s per thing (%d), %.1f kills per item (%d)",
-    STATUS_LINE_FARMING = "Farming: %.0f s from kill to kill (%d kills measured, %d needed)",
+    STATUS_LINE_FIGHTS = "Fights: %.0f s each at your own level, where the route began with %.0f s"
+        .. " (%d kills measured, %d deaths)",
+    STATUS_LINE_TIMING = "Time: the route reckoned with %s for what took you %s",
+    STATUS_LINE_TIMING_WAIT = "Time: %d min measured on the route, %d needed to compare it with the plan",
     STATUS_LINE_POSITION = "Position: %s (map %d) %.1f, %.1f",
     STATUS_LINE_GAME_OFFERS = "Blizzard's own quest offers on this map: %d",
     STATUS_LINE_HEARTH = "Hearthstone: %s",
@@ -573,6 +689,7 @@ ns.L = {
         .. "The auction house may have it, too.",
     REFUSED = "%s does not have \"%s\" for you, so the route goes on without it.",
     SLOW_GOING = "\"%s\" goes much slower than it should, so the route goes on without it for now.",
+    DEADLY_GOING = "You die too often at \"%s\", so the route goes on without it for now.",
     UNKNOWN_RACE = "QuestieDB doesn't know your race (id %s). Update QuestieDB.",
 
     -- Eligibility reasons, shown by /qk why.

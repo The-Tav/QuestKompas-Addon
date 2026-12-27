@@ -77,16 +77,60 @@ function Util.IsLeftover(name)
         or name:find("DEPRECATED", 1, true) ~= nil)
 end
 
+-- The two bytes of the letters that string.upper and string.lower leave alone, by capital: those of Western Europe
+-- and the Cyrillic ones.
+local CAPITALS, SMALLS = {}, {}
+local function pairLetters(first, last, capitalLead, smallLead, offset)
+    for byte = first, last do
+        local capital = string.char(capitalLead, byte)
+        local small = string.char(smallLead, byte + offset)
+        CAPITALS[small], SMALLS[capital] = capital, small
+    end
+end
+pairLetters(0x80, 0x96, 0xC3, 0xC3, 0x20)  -- À to Ö
+pairLetters(0x98, 0x9E, 0xC3, 0xC3, 0x20)  -- Ø to Þ, without the sign ×
+pairLetters(0x92, 0x92, 0xC5, 0xC5, 1)     -- Œ
+pairLetters(0x81, 0x81, 0xD0, 0xD1, 0x10)  -- Ё
+pairLetters(0x90, 0x9F, 0xD0, 0xD0, 0x20)  -- А to П
+pairLetters(0xA0, 0xAF, 0xD0, 0xD1, -0x20) -- Р to Я
+local TWO_BYTES = "[\195\197\208\209][\128-\191]"
+
+--- Small letters, also those with accents and the Cyrillic ones.
+---@param text string
+---@return string
+function Util.Lower(text)
+    return (text:lower():gsub(TWO_BYTES, SMALLS))
+end
+
 --- Gives a sentence its first capital, also behind a colour code.
 ---@param text string
 ---@return string
 function Util.Capitalize(text)
     local code, rest = text:match("^(|c%x%x%x%x%x%x%x%x)(.*)$")
     rest = rest or text
+    local letter = rest:match("^" .. TWO_BYTES)
+    if letter then
+        return (code or "") .. (CAPITALS[letter] or letter) .. rest:sub(3)
+    end
     return (code or "") .. rest:sub(1, 1):upper() .. rest:sub(2)
 end
 
---- Formats an integer with thousands separators, as English writes them: 12500 -> "12,500".
+local thousands, decimalPoint -- of a language the player chose; else the game knows
+
+--- For a language that is not the game's.
+function Util.SetSeparators(large, decimal)
+    thousands, decimalPoint = large, decimal
+end
+
+--- Writes a number with decimals as the player's language does: "2.5" or "2,5".
+---@param value number
+---@param decimals number
+---@return string
+function Util.FormatDecimal(value, decimals)
+    return ((("%%.%df"):format(decimals)):format(value):gsub("%.", decimalPoint or DECIMAL_SEPERATOR or "."))
+end
+
+--- Formats an integer with thousands separators as the player's language has them: "12,500", "12.500" or "12500".
 ---@param value number
 ---@return string
 function Util.FormatNumber(value)
@@ -95,11 +139,8 @@ function Util.FormatNumber(value)
     if not digits then
         return text
     end
-    local formatted = digits:reverse():gsub("(%d%d%d)", "%1,"):reverse()
-    if formatted:sub(1, 1) == "," then
-        formatted = formatted:sub(2)
-    end
-    return sign .. formatted
+    local formatted = digits:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+    return sign .. formatted:gsub(",", thousands or LARGE_NUMBER_SEPERATOR or ",") -- the game spells it this way
 end
 
 --- Case-insensitive plain substring test, used to match quest log objective text to database names.
@@ -110,7 +151,7 @@ function Util.ContainsIgnoreCase(haystack, needle)
     if not haystack or not needle or needle == "" then
         return false
     end
-    return haystack:lower():find(needle:lower(), 1, true) ~= nil
+    return Util.Lower(haystack):find(Util.Lower(needle), 1, true) ~= nil
 end
 
 ---@param t table?

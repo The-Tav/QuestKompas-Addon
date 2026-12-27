@@ -54,7 +54,7 @@ local function areas()
         byArea = {}
         for id, row in pairs(ns.Zones.Dungeons()) do
             if not NOT_DUNGEONS[id] then
-                local dungeon = { id = id, name = row[1], entrances = row[4] or {} }
+                local dungeon = { id = id, name = ns.Zones.AreaName(id, row[1]), entrances = row[4] or {} }
                 byArea[id] = dungeon
                 for _, other in ipairs(row[2] or {}) do
                     byArea[other] = byArea[other] or dungeon
@@ -262,6 +262,17 @@ local function sumXp(quests)
     return xp
 end
 
+--- The most that one of the better weapons these quests give is worth, for the player uses one.
+---@param known number? what others are worth that they get as well
+local function bestWeapon(quests, known)
+    local best = known or 0
+    for _, quest in ipairs(quests) do
+        local reward = ns.Weapons.Of(quest.questId)
+        best = math.max(best, reward and reward.worth or 0)
+    end
+    return best
+end
+
 local function collect(state, eligibleIds, player)
     local found = {}
     local function add(questId, xp, point)
@@ -313,17 +324,19 @@ local function judge(entry, player, travel, ownPace)
         return entry
     end
     local needed = tip and tip.key == entry.key and Dungeons.KEEP_SHARE or 1
+    entry.weapon = bestWeapon(entry.held)
     if #entry.held >= Dungeons.MIN_QUESTS then
-        entry.worth = Dungeons.Worth(heldXp, #entry.held, direct, runSeconds, killShare, ownPace)
+        entry.worth = Dungeons.Worth(heldXp + entry.weapon, #entry.held, direct, runSeconds, killShare, ownPace)
     end
     if #entry.pickups > 0 then
         local reached, seconds = tour(player, entry.pickups, entrance, travel)
         local quests = #entry.held + #reached
-        local all = heldXp + sumXp(reached)
+        local all, weapon = heldXp + sumXp(reached), bestWeapon(reached, entry.weapon)
         local worth = quests >= Dungeons.MIN_QUESTS
-            and Dungeons.Worth(all, quests, seconds, runSeconds, killShare, ownPace) or 0
+            and Dungeons.Worth(all + weapon, quests, seconds, runSeconds, killShare, ownPace) or 0
         if #reached > 0 and worth > entry.worth then
             entry.xp, entry.travelSeconds, entry.worth, entry.fetch = all, seconds, worth, reached
+            entry.weapon = weapon
         end
     end
     if entry.worth >= needed then
@@ -390,13 +403,15 @@ function Dungeons.List()
     return list
 end
 
---- "4 quests · ~6,800 XP · ~60 min · bring a group"
+--- "4 quests, 6,800 XP, a better weapon, 60 min, bring a group"
 function Dungeons.Describe(entry)
     local quests = #entry.held + (entry.fetch and #entry.fetch or 0)
-    return table.concat({ (quests == 1 and L.DUNGEON_QUEST or L.DUNGEON_QUESTS):format(quests),
-        L.XP_AMOUNT:format(ns.Util.FormatNumber(entry.xp)),
-        L.TIME_MINUTES:format(math.floor((entry.runSeconds + entry.travelSeconds) / 60 + 0.5)),
-        L.DUNGEON_GROUP }, ", ")
+    local parts = { (quests == 1 and L.DUNGEON_QUEST or L.DUNGEON_QUESTS):format(quests),
+        L.XP_AMOUNT:format(ns.Util.FormatNumber(entry.xp)) }
+    parts[#parts + 1] = (entry.weapon or 0) > 0 and L.DUNGEON_WEAPON or nil
+    parts[#parts + 1] = L.TIME_MINUTES:format(math.floor((entry.runSeconds + entry.travelSeconds) / 60 + 0.5))
+    parts[#parts + 1] = L.DUNGEON_GROUP
+    return table.concat(parts, L.COMMA)
 end
 
 --- The entrance as a step, for a pinned dungeon.

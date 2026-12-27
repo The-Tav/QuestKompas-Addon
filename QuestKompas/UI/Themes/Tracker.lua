@@ -3,7 +3,6 @@
 -- step has them. The fields are explained in UI/Themes/Classic.lua.
 
 local _, ns = ...
-local L = ns.L
 
 local SHEET = "Interface\\QuestFrame\\QuestTracker" -- 512 x 256
 
@@ -18,8 +17,8 @@ end
 local HEADER = { game = SHEET, coords = cut(10, 283, 127, 159), edge = "TOP", size = 32, layer = "BORDER" }
 
 ns.Theme.Register("tracker", {
-    name = L.THEME_TRACKER,
-    note = L.THEME_TRACKER_NOTE,
+    name = "THEME_TRACKER",
+    note = "THEME_TRACKER_NOTE",
     difficulty = true,
     colors = {
         text = { 0.80, 0.80, 0.80 }, -- as the game writes objectives

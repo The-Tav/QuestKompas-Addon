@@ -1,8 +1,17 @@
 ## Interface: 16001
 ## Title: QuestKompas
 ## Notes: Plans your leveling route: the next quests to pick up, do and turn in, with an arrow that shows the way. Uses QuestieDB.
+## Notes-deDE: Plant deine Levelroute: welche Quests du als Nächstes annimmst, erledigst und abgibst, mit einem Pfeil, der den Weg zeigt. Nutzt QuestieDB.
+## Notes-frFR: Planifie votre progression : les prochaines quêtes à prendre, à faire et à rendre, avec une flèche qui montre le chemin. Utilise QuestieDB.
+## Notes-esES: Planea tu ruta para subir de nivel: las próximas misiones que aceptar, hacer y entregar, con una flecha que muestra el camino. Usa QuestieDB.
+## Notes-esMX: Planea tu ruta para subir de nivel: las próximas misiones que aceptar, hacer y entregar, con una flecha que muestra el camino. Usa QuestieDB.
+## Notes-ptBR: Planeja sua rota para subir de nível: as próximas missões para aceitar, fazer e entregar, com uma seta que mostra o caminho. Usa o QuestieDB.
+## Notes-ruRU: Строит маршрут развития: какие задания взять, выполнить и сдать дальше, и стрелка, которая показывает путь. Использует QuestieDB.
+## Notes-koKR: 레벨업 경로를 짭니다: 다음에 수락하고 수행하고 완료할 퀘스트와 길을 알려 주는 화살표. QuestieDB를 사용합니다.
+## Notes-zhCN: 规划你的升级路线：接下来要接受、完成和交还的任务，并用箭头指路。使用 QuestieDB。
+## Notes-zhTW: 規劃你的升級路線：接下來要接受、完成和繳交的任務，並用箭頭指路。使用 QuestieDB。
 ## Author: The-Tav
-## Version: 1.8.2
+## Version: 1.9.0
 ## Category: Quests
 ## X-License: GPL-3.0-or-later
 ## X-Curse-Project-ID: 1898591
@@ -15,11 +24,23 @@
 ## SavedVariablesPerCharacter: QuestKompasCharDB
 ## X-QuestieDB-Contract: 6
 
+Locales\enUS.lua
+Locales\deDE.lua
+Locales\frFR.lua
+Locales\esES.lua
+Locales\esMX.lua
+Locales\ptBR.lua
+Locales\ruRU.lua
+Locales\koKR.lua
+Locales\zhCN.lua
+Locales\zhTW.lua
+Locales\daDK.lua
+
 Core\Init.lua
 Core\Util.lua
 Core\Curve.lua
-Locales\enUS.lua
 Core\Settings.lua
+Core\Language.lua
 
 Data\Database.lua
 Data\ForeverSupplement.lua
@@ -38,6 +59,7 @@ Logic\Asks.lua
 Logic\Effort.lua
 Logic\Eligibility.lua
 Logic\PlayerState.lua
+Logic\Weapons.lua
 Logic\Candidates.lua
 Logic\Together.lua
 Logic\Scoring.lua
@@ -46,6 +68,7 @@ Logic\Travel.lua
 Logic\Route.lua
 Logic\Movement.lua
 Logic\Farming.lua
+Logic\Fights.lua
 Logic\Learning.lua
 Logic\Paths.lua
 Logic\Land.lua
@@ -65,12 +88,14 @@ Logic\Merchant.lua
 Logic\QuestDialog.lua
 Logic\Refused.lua
 Logic\Headway.lua
+Logic\Timing.lua
 Logic\Town.lua
 Logic\Dungeons.lua
 Logic\Group.lua
 Logic\Updates.lua
 Logic\Nearby.lua
 Logic\Verdict.lua
+Logic\Style.lua
 Logic\StepHelp.lua
 Logic\Rewards.lua
 Logic\Planner.lua
@@ -90,6 +115,7 @@ UI\Notices.lua
 UI\MainFrame.lua
 UI\DiaryFrame.lua
 UI\CleanupFrame.lua
+UI\WelcomeFrame.lua
 UI\LevelUp.lua
 UI\Arrow.lua
 UI\StepButtons.lua

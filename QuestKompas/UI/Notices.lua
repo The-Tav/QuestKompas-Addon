@@ -12,7 +12,7 @@ local L, Util, Theme, Steps = ns.L, ns.Util, ns.Theme, ns.Steps
 local metrics = Theme.metrics
 
 local CLOSE_SPACE = 18
-local SECOND_LINE = 13 -- how much taller a row with two lines is
+local SECOND_LINE = 13 -- how much taller a row with two lines is, at least
 
 local function createRow(group)
     local row = CreateFrame("Button", nil, group, "BackdropTemplate")
@@ -23,7 +23,6 @@ local function createRow(group)
     row.title = Theme.Text(row, "row", "text")
     row.title:SetWordWrap(false)
     row.second = Theme.Text(row, "small", "textMuted")
-    row.second:SetWordWrap(false)
     Theme.Dress(function()
         row:SetWidth(Theme.InnerWidth())
         row.icon:SetSize(metrics.rowIcon, metrics.rowIcon)
@@ -66,7 +65,6 @@ end
 
 local function fillRow(row, notice)
     row.notice = notice
-    row:SetHeight(notice.second and metrics.rowHeight + SECOND_LINE or metrics.rowHeight)
     Theme.SetIcon(row.icon, notice.done and "done" or notice.icon)
     row.icon:ClearAllPoints()
     row.icon:SetPoint("TOPLEFT", 0, -(metrics.rowHeight - metrics.rowIcon) / 2)
@@ -80,13 +78,20 @@ local function fillRow(row, notice)
     row.title:ClearAllPoints()
     row.title:SetPoint("LEFT", row.icon, "RIGHT", metrics.rowGap, 0)
     row.title:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
+    local height = metrics.rowHeight
     row.second:SetShown(notice.second ~= nil)
     if notice.second then
+        local indent = metrics.rowIcon + metrics.rowGap
+        row.second:SetWordWrap(notice.wraps == true)
+        row.second:SetWidth(Theme.InnerWidth() - indent + edge)
         row.second:SetText(notice.second)
         row.second:ClearAllPoints()
-        row.second:SetPoint("BOTTOMLEFT", metrics.rowIcon + metrics.rowGap, 3)
-        row.second:SetPoint("BOTTOMRIGHT", edge, 3)
+        row.second:SetPoint("BOTTOMLEFT", indent, 3)
+        local letters = Theme.TextHeight("small")
+        local tall = notice.wraps and math.ceil(row.second:GetStringHeight()) or 0
+        height = height + math.max(SECOND_LINE, 2 * letters - 11, tall > 1.5 * letters and tall or 0)
     end
+    row:SetHeight(height)
 end
 
 --- A place in the window for notices.
@@ -107,8 +112,8 @@ function Notices.Group(parent, label, onClose)
         group.close:SetPoint("RIGHT", 3, 0)
     end
 
-    ---@param notices table[] { title, icon, second?, right?, done?, tooltip = string[]?, onClick?, onClose?,
-    ---                         closable? }
+    ---@param notices table[] { title, icon, second?, wraps? (the second line, when it is long), right?, done?,
+    ---                         tooltip = string[]?, onClick?, onClose?, closable? }
     function group:Fill(notices)
         self.count = #notices
         local y = label and metrics.labelHeight + metrics.labelGap or 0
@@ -179,7 +184,7 @@ function Notices.Nearby(entries)
             names[index] = Steps.Title(entry.action)
             lines[index] = L.NEARBY_LINE:format(names[index], entry.reason)
         end
-        notices[1] = { title = L.NEARBY_MORE:format(#entries), icon = "pickup", second = table.concat(names, ", "),
+        notices[1] = { title = L.NEARBY_MORE:format(#entries), icon = "pickup", second = table.concat(names, L.COMMA),
             tooltip = lines, closable = true, onClose = dismiss }
         return notices
     end
@@ -230,7 +235,7 @@ function Notices.Dungeon(tip)
     local fetch = tip.fetch and #tip.fetch or 0
     return { title = fetch > 0 and (fetch == 1 and L.DUNGEON_ALMOST_ONE or L.DUNGEON_ALMOST)
             :format(tip.dungeon.name, fetch) or L.DUNGEON_PAYS:format(tip.dungeon.name),
-        tooltipTitle = tip.dungeon.name, icon = "dungeon", second = ns.Dungeons.Describe(tip),
+        tooltipTitle = tip.dungeon.name, icon = "dungeon", second = ns.Dungeons.Describe(tip), wraps = true,
         tooltip = names, closable = true,
         onClick = function() ns.Planner.Pin(tip.key) end,
         onClose = function()
@@ -259,6 +264,6 @@ function Notices.Party(info)
     end
     return { title = info.partners > 0 and L.GROUP_ROUTE:format(info.names) or L.GROUP_WITH:format(info.names),
         icon = "group", second = info.share
-            and L.GROUP_SHARE:format(info.share.title, info.share.name) or common,
+            and L.GROUP_SHARE:format(info.share.title, info.share.name) or common, wraps = true,
         right = info.yards and L.YARDS:format(Util.FormatNumber(info.yards)) or nil, tooltip = tooltip }
 end

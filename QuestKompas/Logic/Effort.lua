@@ -13,8 +13,7 @@ Effort.MOST_SPAWNS = 40     -- more than that and there is always one close by
 Effort.MOST_KILLS = 15      -- the rest goes on at the same pace
 Effort.RESPAWN_SECONDS = 300 -- the usual five minutes; the game does not say
 Effort.FIGHT_SECONDS = 20   -- for when they come back, not for how long it takes
---- What walking from one to the next takes where creatures are neither crowded nor thin. The time per kill is
---- learned (ns.Learning) and has this in it.
+--- What walking from one to the next takes where creatures are neither crowded nor thin.
 Effort.USUAL_STEP = 4
 --- How many have to be killed for one item where QuestieDB does not know the chance, when a quest asks for several.
 --- An assumption until it is learned.
@@ -132,25 +131,25 @@ end
 ---@param playerLevel number
 ---@param usualLevel number the creatures' level where a point does not say, 0 when unknown
 ---@return number seconds, number xp from the kills, number kills
+---@return number step seconds from one creature to the next, waiting for them to come back included
 function Effort.Fighting(key, middle, points, wanted, playerLevel, usualLevel)
     local tour = tourOf(key, middle, points, wanted.units, wanted)
-    local factor, xp = 0, 0
+    local fight, xp = 0, 0
     for level, share in pairs(tour.levels) do
         level = level > 0 and level or usualLevel
-        factor = factor + share * ns.Xp.FightFactor(level, playerLevel)
+        fight = fight + share * ns.Fights.Seconds(level, playerLevel)
         xp = xp + share * ns.Xp.ForKill(level, playerLevel)
     end
     if not next(tour.levels) then
-        factor, xp = ns.Xp.FightFactor(usualLevel, playerLevel), ns.Xp.ForKill(usualLevel, playerLevel)
+        fight, xp = ns.Fights.Seconds(usualLevel, playerLevel), ns.Xp.ForKill(usualLevel, playerLevel)
     end
     if tour.elites and not wanted.group then
-        factor = factor * Effort.ELITE_FACTOR
+        fight = fight * Effort.ELITE_FACTOR
     end
-    local fight = math.max(ns.Farming.SECONDS_PER_KILL - Effort.USUAL_STEP, ns.Farming.SECONDS_PER_KILL / 2)
     local kills = math.max(1, wanted.units / tour.yield)
     -- The first one is close by, and from there it is one step less than there are fights. That matters for a single
     -- creature that may have to come back: one time in five is a minute more, not five.
-    return kills * fight * factor + Effort.USUAL_STEP + (kills - 1) * tour.step, kills * xp, kills
+    return kills * fight + Effort.USUAL_STEP + (kills - 1) * tour.step, kills * xp, kills, tour.step
 end
 
 --- Gathering so many things that lie about at a place.

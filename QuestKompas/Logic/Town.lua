@@ -114,7 +114,7 @@ local function needTraining(level)
         return nil
     end
     return { title = #names == 1 and L.TOWN_TRAIN_ONE or L.TOWN_TRAIN:format(#names),
-        tooltip = table.concat(names, ", ", 1, math.min(#names, 8)) .. (#names > 8 and " ..." or "") }
+        tooltip = table.concat(names, L.COMMA, 1, math.min(#names, 8)) .. (#names > 8 and " ..." or "") }
 end
 
 local function needRepair()
@@ -134,13 +134,13 @@ local function needRepair()
     return { title = lowest > 0 and L.TOWN_REPAIR:format(lowest * 100) or L.TOWN_REPAIR_BROKEN }
 end
 
---- "1g 24s 50c"
+--- "1g 24s 50c", with the letters the game has for them in the player's language.
 function Town.Money(copper)
     local gold, silver = math.floor(copper / 10000), math.floor(copper / 100) % 100
     local parts = {}
-    if gold > 0 then parts[#parts + 1] = gold .. "g" end
-    if silver > 0 then parts[#parts + 1] = silver .. "s" end
-    if copper % 100 > 0 or #parts == 0 then parts[#parts + 1] = copper % 100 .. "c" end
+    if gold > 0 then parts[#parts + 1] = gold .. (GOLD_AMOUNT_SYMBOL or "g") end
+    if silver > 0 then parts[#parts + 1] = silver .. (SILVER_AMOUNT_SYMBOL or "s") end
+    if copper % 100 > 0 or #parts == 0 then parts[#parts + 1] = copper % 100 .. (COPPER_AMOUNT_SYMBOL or "c") end
     return table.concat(parts, " ")
 end
 
@@ -297,7 +297,7 @@ end
 
 -- Food and drink are bought together when somebody has both.
 local PAIR = { food = "drink", drink = "food" }
-local ALSO = { food = L.TOWN_ALSO_FOOD, drink = L.TOWN_ALSO_DRINK }
+local ALSO = { food = "TOWN_ALSO_FOOD", drink = "TOWN_ALSO_DRINK" }
 
 --- Who here to see for a task.
 ---@param isAllowed (fun(place: table, yards: number): boolean)?
@@ -314,7 +314,7 @@ local function rowFor(task, place, distance)
     return { kind = task.kind, key = key, title = need.title, tooltip = need.tooltip, npcName = npcName,
         entry = { point = place.point, distance = distance, score = 0, action = { key = key, kind = task.kind,
             questId = key, title = need.title, detail = npcName, xp = 0,
-            note = other and ns.Services.Is(other, place.npcId) and ALSO[other] or nil } } }
+            note = other and ns.Services.Is(other, place.npcId) and L[ALSO[other]] or nil } } }
 end
 
 --- One look per planner tick.

@@ -2,7 +2,6 @@
 -- fields are explained in UI/Themes/Classic.lua.
 
 local _, ns = ...
-local L = ns.L
 
 local INK = { 0.10, 0.05, 0.02 }
 local PAPER = { game = "Interface\\QuestFrame\\QuestBG", coords = { 2 / 512, 288 / 512, 8 / 512, 328 / 512 } }
@@ -15,8 +14,8 @@ local function framed(...)
 end
 
 ns.Theme.Register("parchment", {
-    name = L.THEME_PARCHMENT,
-    note = L.THEME_PARCHMENT_NOTE,
+    name = "THEME_PARCHMENT",
+    note = "THEME_PARCHMENT_NOTE",
     difficulty = false, -- the game's yellow and green cannot be read on parchment
     colors = {
         text = { 0.18, 0.12, 0.06 },  -- what the game writes quest texts in

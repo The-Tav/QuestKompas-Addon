@@ -120,7 +120,8 @@ function Scoring.Companions(list)
 end
 
 --- Adds up the quests that can be picked up per zone (by the quest giver's map), for the
---- "next zone" hint. Value is weighted for difficulty, like the ranking.
+--- "next zone" hint. Value is weighted for difficulty, like the ranking. Of the better weapons that quests there
+--- give (`weapon`, a part of what they are worth) only the best one counts.
 ---@param actions table[] pickup actions from ns.Candidates.FromPickups
 ---@return table[] { uiMapId, count, xp, value }, best value first
 function Scoring.ZoneTotals(actions)
@@ -130,13 +131,16 @@ function Scoring.ZoneTotals(actions)
         if point and point.uiMapId and (action.xp or 0) > 0 then
             local zone = byMap[point.uiMapId]
             if not zone then
-                zone = { uiMapId = point.uiMapId, count = 0, xp = 0, value = 0 }
+                zone = { uiMapId = point.uiMapId, count = 0, xp = 0, value = 0, weapon = 0 }
                 byMap[point.uiMapId] = zone
                 list[#list + 1] = zone
             end
             zone.count = zone.count + 1
             zone.xp = zone.xp + (action.xp or 0)
-            zone.value = zone.value + (action.xp or 0) * (action.difficulty or 1)
+            local weapon = action.weapon or 0
+            local better = math.max(0, weapon - zone.weapon)
+            zone.value = zone.value + (action.xp or 0) * (action.difficulty or 1) - weapon + better
+            zone.weapon = zone.weapon + better
         end
     end
     table.sort(list, function(a, b)

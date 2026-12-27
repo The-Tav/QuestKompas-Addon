@@ -17,11 +17,12 @@ Travel.HEARTH_SECONDS = 25 -- cast and loading screen
 --- So much the Hearthstone has to save: it rests for an hour afterwards. The XP is the same without this (measured on
 --- 83 characters), but it is used half as often, and it is there when the player wants it.
 Travel.HEARTH_GAIN = 120
--- Boats, zeppelins and the tram (Data/Transports.lua). Timings marked unsure there are not used;
+-- Boats, zeppelins, the tram and a portal (Data/Transports.lua). Timings marked unsure there are not used;
 -- these estimates stand in for them.
 Travel.TRANSPORT_RIDE = 120       -- seconds aboard per leg
 Travel.TRANSPORT_WAIT = 180       -- average seconds at the dock
 Travel.TRANSPORT_MIN_SECONDS = 240 -- shorter trips never need a boat; skips the work for them
+Travel.CHANGE_YARDS = 400          -- from one ride to the next, for the two to count as one trip
 
 --- Zone maps that lie on an island of their own. Their world coordinates are on the continent's
 --- grid, so a straight line would lead over the open sea; only a boat, a flight or the
@@ -47,16 +48,40 @@ local function trusted(route, field)
     return TRUSTED[status] == true
 end
 
---- One-hop transport connections a character of `faction` can use, between world points.
+--- Two rides, where the second leaves close to where the first one ends: with a boat to Auberdine and another from
+--- there, or to Dalaran and through the portal.
+---@param edges table[] single rides
+---@return table[] edges with one more field: onward, the second ride
+local function changes(edges)
+    local pairsOf = {}
+    for _, first in ipairs(edges) do
+        for _, second in ipairs(edges) do
+            local from = second.from
+            if first.id ~= second.id and Travel.SameLand(first.to, from)
+                and Util.Distance(first.to.wx, first.to.wy, from.wx, from.wy) <= Travel.CHANGE_YARDS then
+                pairsOf[#pairsOf + 1] = { from = first.from, to = first.to, kind = first.kind, id = first.id,
+                    seconds = first.seconds + second.seconds
+                        + Util.Distance(first.to.wx, first.to.wy, from.wx, from.wy) / ns.Route.RUN_SPEED,
+                    onward = { transport = second.kind, from = from, to = second.to } }
+            end
+        end
+    end
+    return pairsOf
+end
+
+--- The transport connections a character can use, between world points: single rides, and two in a row.
 --- Routes whose faction or docks are unsure are left out.
 ---@param routes table[] Data/Transports.lua routes
 ---@param faction string "Alliance" | "Horde"
 ---@param toWorld fun(uiMapId, x, y): continent, wx, wy
----@return table[] edges { from, to, seconds, kind, id }
-function Travel.TransportEdges(routes, faction, toWorld)
+---@param nameOf (fun(stop: table): string)? else stop.name
+---@param raceId number? for a route that is only for one race
+---@return table[] edges { from, to, seconds, kind, id, onward = { transport, from, to }? }
+function Travel.TransportEdges(routes, faction, toWorld, nameOf, raceId)
     local edges = {}
     for _, route in ipairs(routes or {}) do
         local usable = (route.faction == "Both" or route.faction == faction) and trusted(route, "faction")
+            and (not route.raceId or route.raceId == raceId)
         local docks = {}
         for index, stop in ipairs(route.stops or {}) do
             local continent, wx, wy
@@ -67,7 +92,7 @@ function Travel.TransportEdges(routes, faction, toWorld)
                 usable = false
                 break
             end
-            docks[index] = { name = stop.name, continent = continent, wx = wx, wy = wy,
+            docks[index] = { name = nameOf and nameOf(stop) or stop.name, continent = continent, wx = wx, wy = wy,
                 uiMapId = stop.uiMapId, x = stop.x, y = stop.y }
         end
         if usable and #docks >= 2 then
@@ -92,10 +117,13 @@ function Travel.TransportEdges(routes, faction, toWorld)
             else
                 edges[#edges + 1] = { from = docks[1], to = docks[2], seconds = wait + leg(1),
                     kind = route.kind, id = route.id }
-                edges[#edges + 1] = { from = docks[2], to = docks[1], seconds = wait + leg(2),
-                    kind = route.kind, id = route.id }
+                edges[#edges + 1] = not route.oneWay and { from = docks[2], to = docks[1], seconds = wait + leg(2),
+                    kind = route.kind, id = route.id } or nil
             end
         end
+    end
+    for _, edge in ipairs(changes(edges)) do
+        edges[#edges + 1] = edge
     end
     return edges
 end
@@ -106,7 +134,8 @@ end
 ---@param hearth table? { point, from, name }: the Hearthstone, usable from `from` only (once)
 ---@param edges table[]? transport connections from Travel.TransportEdges
 ---@return fun(a: table, b: table): number, table? seconds, and how: { from, to } (flight path),
----        { hearth, name } or { transport = kind, from, to, before = flight path to the dock? } (boat, zeppelin, tram)
+---        { hearth, name } or { transport = kind, from, to, before = flight path to the dock?, onward = second ride? }
+---        (boat, zeppelin, tram)
 ---@return fun(point: table) forget: nobody will ask about this point again, such as where the player was
 function Travel.New(nodes, runSpeed, flySpeed, hearth, edges)
     flySpeed = flySpeed or Travel.FLY_SPEED
@@ -170,7 +199,8 @@ function Travel.New(nodes, runSpeed, flySpeed, hearth, edges)
     local transportCache = {}
 
     --- The best single boat, zeppelin or tram ride between a and b, when there is one.
-    local function viaTransport(a, b)
+    ---@param most number seconds it takes without: whatever takes longer is no use
+    local function viaTransport(a, b, most)
         local byB = transportCache[a]
         if not byB then
             byB = {}
@@ -180,14 +210,16 @@ function Travel.New(nodes, runSpeed, flySpeed, hearth, edges)
         if cached then
             return cached[1], cached[2]
         end
-        local best, how = math.huge, nil
+        local best, how = most, nil
         for i = 1, #edges do
             local edge = edges[i]
-            if edge.from.continent == a.continent and edge.to.continent == b.continent then
+            local ashore = (edge.onward or edge).to
+            if edge.from.continent == a.continent and ashore.continent == b.continent and edge.seconds < best then
                 local toDock, flight = direct(a, edge.from)
-                local seconds = toDock + edge.seconds + direct(edge.to, b)
+                local seconds = toDock + edge.seconds + direct(ashore, b)
                 if seconds < best then
-                    best, how = seconds, { transport = edge.kind, from = edge.from, to = edge.to, before = flight }
+                    best, how = seconds, { transport = edge.kind, from = edge.from, to = edge.to, before = flight,
+                        onward = edge.onward }
                 end
             end
         end
@@ -198,7 +230,7 @@ function Travel.New(nodes, runSpeed, flySpeed, hearth, edges)
     local function between(a, b)
         local seconds, flight = direct(a, b)
         if edges and #edges > 0 and seconds >= Travel.TRANSPORT_MIN_SECONDS then
-            local byBoat, how = viaTransport(a, b)
+            local byBoat, how = viaTransport(a, b, seconds)
             if byBoat < seconds then
                 seconds, flight = byBoat, how
             end
@@ -216,6 +248,13 @@ end
 ---@return table?
 function Travel.FirstOf(how)
     return how and how.before or how
+end
+
+--- Where the player gets off for the last time.
+---@param how table? from Travel.New
+---@return table? point
+function Travel.Ashore(how)
+    return how and (how.onward or how).to
 end
 
 --- The same ways to travel, with the Hearthstone on top.

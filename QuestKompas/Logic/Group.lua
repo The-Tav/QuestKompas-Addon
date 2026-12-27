@@ -529,7 +529,7 @@ local function mergeObjective(objective, index, others)
     end
     local text = objective.text
     if #notes > 0 then
-        text = (text or "") .. " (" .. table.concat(notes, ", ") .. ")"
+        text = (text or "") .. " (" .. table.concat(notes, L.COMMA) .. ")"
     end
     return { text = text, type = objective.type, finished = finished, numRequired = need, numFulfilled = need - left }
 end
@@ -705,7 +705,7 @@ function Group.Label(action)
     if #names == 0 then
         return own == "need" and L.GROUP_ONLY_YOU or nil
     end
-    local others = table.concat(names, ", ")
+    local others = table.concat(names, L.COMMA)
     return own == "need" and L.GROUP_BOTH:format(others) or L.GROUP_FOR:format(others)
 end
 
@@ -762,7 +762,7 @@ function Group.Info(player)
         names[#names + 1] = member.short
     end
     table.sort(names)
-    info.names = table.concat(names, ", ")
+    info.names = table.concat(names, L.COMMA)
     for questId in pairs(state.active) do
         if Group.Weight(questId) > 1 then
             info.shared = info.shared + 1

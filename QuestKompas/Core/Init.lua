@@ -1,4 +1,5 @@
 -- QuestKompas: shared namespace and QuestieDB handshake.
+-- The first file after the texts (Locales/), so that it can say what is wrong in the player's language.
 -- Every file receives the same private table `ns` from the client; nothing is put in _G
 -- except the SavedVariables the TOC declares and the slash commands.
 
@@ -54,14 +55,14 @@ end
 -- dependency the client would silently skip us without it, and /qk would be an unknown
 -- command. Loaded after QuestieDB when it is there; says what is missing when it is not.
 if type(GetLibQuestieDB) ~= "function" then
-    disable("QuestieDB is not installed, is turned off or is too old. Install or update QuestieDB.")
+    disable(ns.L.QUESTIEDB_MISSING)
     return
 end
 
 local lib, reason = GetLibQuestieDB(ns.QUESTIEDB_CONTRACT, addonName)
 if not lib then
     -- QuestieDB prints its own explanation for the player; keep ours short.
-    disable("QuestieDB turned us down (" .. tostring(reason) .. ").")
+    disable(ns.L.QUESTIEDB_REFUSED:format(tostring(reason)))
     return
 end
 ns.LibQuestieDB = lib

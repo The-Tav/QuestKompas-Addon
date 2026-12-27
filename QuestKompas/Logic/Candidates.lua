@@ -44,7 +44,7 @@ local FIGHT = { "defeat", "defend", "slay", "kill", "destroy", "assault", "fight
 
 --- Whether the quest's own words speak of a fight. With a friendly NPC that is what tells a duel from a talk.
 local function speaksOfFight(record)
-    local text = table.concat(record.objectivesText or {}, " "):lower()
+    local text = ns.Database.EnglishText(record):lower()
     for _, word in ipairs(FIGHT) do
         if text:find("%f[%a]" .. word) then -- not the "skills" to practise with a new pet
             return true
@@ -106,13 +106,31 @@ function Candidates.IsClassQuest(questId)
         ns.PlayerState.state.classFlag, ns.Database.AllClassesMask())
 end
 
---- What the XP of a quest counts for when quests are compared.
+--- What a quest counts for when quests are compared: its XP, and what a better weapon among its rewards is worth.
+--- A class quest counts for an ability or an item already, so it gets the higher of the two.
 ---@param plain boolean? leave the class out of it
+---@return number value
+---@return number weapon the part of it that is for the weapon
+---@return WeaponReward? reward
 local function questValue(questId, xp, level, plain)
+    local reward = ns.Weapons.Of(questId)
+    local weapon = reward and reward.worth or 0
     if not plain and Candidates.IsClassQuest(questId) then
-        return math.max(xp * Candidates.CLASS_FACTOR, ns.Xp.Fallback(level) * Candidates.CLASS_FLOOR)
+        local class = math.max(xp * Candidates.CLASS_FACTOR, ns.Xp.Fallback(level) * Candidates.CLASS_FLOOR)
+        return math.max(class, xp + weapon), math.max(0, xp + weapon - class), reward
     end
-    return xp
+    return xp + weapon, weapon, reward
+end
+
+--- Says on the steps where a quest is taken and handed in that it gives a better weapon.
+---@param reward WeaponReward?
+local function noteWeapon(reward, ...)
+    for index = 1, reward and select("#", ...) or 0 do
+        local action = select(index, ...).action
+        local damage, own = Util.FormatDecimal(reward.damage, 1), Util.FormatDecimal(reward.own, 1)
+        local note = reward.own > 0 and L.NOTE_WEAPON:format(damage, own) or L.NOTE_FIRST_WEAPON:format(damage)
+        action.note = action.note and action.note .. L.COMMA .. note or note
+    end
 end
 
 local dropperCache = {} -- [itemId] = npcIds, or false
@@ -155,6 +173,23 @@ end
 local HAPPENS, THING, TALK, USE = 3, 4, 5, 17
 local HARMLESS = { [HAPPENS] = true, [THING] = true, [TALK] = true, [USE] = true }
 
+local NAME_OF = { Npc = "NpcName", Object = "ObjectName", Item = "ItemName" }
+
+--- What something a quest asks for is called: for the player, and in English for ns.Asks. For some, QuestieDB has
+--- words such as "Tower Captured", and only in English.
+---@param entity string "Npc" | "Object" | "Item"
+---@param words string?
+---@return string? name, string? english
+local function namesOf(entity, id, words)
+    local name = ns.Database[NAME_OF[entity]](id)
+    return not ns.translated and words or name or words, words or ns.Database.EnglishName(entity, id)
+end
+
+--- The same for a place to go to. The quest's own words are in the player's language.
+local function placeName(record, words)
+    return ns.translated and record.objectivesText and record.objectivesText[1] or words
+end
+
 --- Flattens a quest's database objectives into named entries that know their points, how many the quest asks
 --- for when its text says so (asks), and the creatures to kill for them (npcIds, nil when there is nothing
 --- to kill; when it is something they carry, drops() has the chances that are known). points() is a sample
@@ -168,14 +203,14 @@ function databaseObjectives(record)
     record.asked = record.asked or {}
     local function asks(name)
         if name and record.asked[name] == nil then
-            record.asked[name] = ns.Asks.Count(table.concat(record.objectivesText or {}, " "), name) or false
+            record.asked[name] = ns.Asks.Count(ns.Database.EnglishText(record), name) or false
         end
         return name and record.asked[name] or nil
     end
 
     ---@param mark number? see HARMLESS
-    local function addCreatures(npcIds, name, mark, points)
-        local count = asks(name)
+    local function addCreatures(npcIds, name, english, mark, points)
+        local count = asks(english)
         -- Some are used something on after a fight: "kill his soulless body, and then use the Voodoo Charm".
         local harmless = HARMLESS[mark] and not (mark == USE and speaksOfFight(record))
         entries[#entries + 1] = {
@@ -187,22 +222,22 @@ function databaseObjectives(record)
 
     for _, row in ipairs(objectives[1] or {}) do
         local npcId = row[1]
-        addCreatures({ npcId }, row[2] or ns.Database.NpcName(npcId), row[3],
-            function(all) return ns.Locations.ForNpc(npcId, all) end)
+        local name, english = namesOf("Npc", npcId, row[2])
+        addCreatures({ npcId }, name, english, row[3], function(all) return ns.Locations.ForNpc(npcId, all) end)
     end
     for _, row in ipairs(objectives[2] or {}) do
         local objectId = row[1]
-        local name = row[2] or ns.Database.ObjectName(objectId)
+        local name, english = namesOf("Object", objectId, row[2])
         entries[#entries + 1] = {
-            name = name, asks = asks(name),
+            name = name, asks = asks(english),
             points = function(all) return ns.Locations.ForObject(objectId, all) end,
         }
     end
     for _, row in ipairs(objectives[3] or {}) do
         local itemId, harmless = row[1], HARMLESS[row[3]]
-        local name = row[2] or ns.Database.ItemName(itemId)
+        local name, english = namesOf("Item", itemId, row[2])
         entries[#entries + 1] = {
-            name = name, asks = asks(name), visit = row[3] == TALK and "talk" or nil,
+            name = name, asks = asks(english), visit = row[3] == TALK and "talk" or nil,
             points = function(all) return ns.Locations.ForItem(itemId, all) end,
             npcIds = not harmless and function() return itemDroppers(itemId) end or nil,
             drops = function() return ns.Database.DropChances(itemId) end,
@@ -210,7 +245,8 @@ function databaseObjectives(record)
     end
     for _, row in ipairs(objectives[5] or {}) do
         local npcIds = row[1] or {}
-        addCreatures(npcIds, row[3] or ns.Database.NpcName(row[2]), row[4], function(all)
+        local name, english = namesOf("Npc", row[2], row[3])
+        addCreatures(npcIds, name, english, row[4], function(all)
             local points = {}
             for _, npcId in ipairs(npcIds) do
                 for _, point in ipairs(ns.Locations.ForNpc(npcId, all)) do
@@ -222,9 +258,10 @@ function databaseObjectives(record)
     end
     local trigger = record.triggerEnd
     if trigger and trigger[2] then
+        local name = placeName(record, trigger[1])
         entries[#entries + 1] = {
-            name = trigger[1], event = true, visit = "visit",
-            points = function(all) return ns.Locations.ForSpawnList(trigger[2], trigger[1], all) end,
+            name = name, event = true, visit = "visit",
+            points = function(all) return ns.Locations.ForSpawnList(trigger[2], name, all) end,
         }
     end
     for _, row in ipairs(record.extraObjectives or {}) do
@@ -539,12 +576,12 @@ function Candidates.FromPickups(questIds, playerState, extraOffers)
         if record then
             local points = ns.Locations.ForQuestGivers(record.startedBy)
             if #points > 0 then
-                local xp = questXp(record, playerState.level)
+                local xp, factor = questXp(record, playerState.level), difficulty(record, playerState.level)
+                local value, weapon = questValue(questId, xp, playerState.level)
                 actions[#actions + 1] = {
                     key = KIND_PICKUP .. ":" .. questId, kind = KIND_PICKUP, questId = questId,
                     title = record.name or ("#" .. questId), detail = firstGiverName(record.startedBy),
-                    xp = xp, points = points, difficulty = difficulty(record, playerState.level)
-                        * questValue(questId, xp, playerState.level) / math.max(1, xp),
+                    xp = xp, points = points, difficulty = factor * value / math.max(1, xp), weapon = factor * weapon,
                 }
             end
         end
@@ -661,9 +698,9 @@ local function objectiveStop(questId, step, title, level, player, anchors, logOb
     local function look(cluster)
         local key = not step.pinned and cacheKey .. ":" .. player.continent .. ":" .. cluster.order
         if creatureLevel then
-            local seconds, gain, kills = ns.Effort.Fighting(key, cluster.point, step.points, wanted, level,
+            local seconds, gain, kills, between = ns.Effort.Fighting(key, cluster.point, step.points, wanted, level,
                 creatureLevel)
-            return seconds * slower, gain * richer, kills
+            return seconds * slower, gain * richer, kills, between
         end
         return ns.Effort.Gathering(key, cluster.point, step.points, units) * slower, 0
     end
@@ -673,6 +710,10 @@ local function objectiveStop(questId, step, title, level, player, anchors, logOb
     -- What the kills pay, on top of the quest's own reward. Elites pay well but take far longer than the estimate, so
     -- they count for nothing.
     local gain = creatureLevel and not step.group and options[1].gain * ns.Xp.KILL_FACTOR * ns.Xp.REST_FACTOR or 0
+    local between = {}
+    for _, option in ipairs(options) do
+        between[option.point] = option.between
+    end
     return {
         kind = KIND_OBJECTIVE, point = options[1].point, work = options[1].work, options = options, gain = gain,
         prey = creatureLevel and prey or nil, kills = options[1].kills,
@@ -683,7 +724,9 @@ local function objectiveStop(questId, step, title, level, player, anchors, logOb
             logIndex = logObjective and index or nil,
             -- What one of them was reckoned to take and to pay.
             unitSeconds = units and options[1].work / slower / units or nil,
+            seconds = not units and work or nil, -- where there is nothing to count: all of it
             unitGain = units and gain / richer / units or nil,
+            between = between, -- [place] = seconds from one creature to the next there
             slower = slower,
         },
     }
@@ -735,7 +778,7 @@ function Candidates.IsEscort(record)
     end
     if record.escort == nil then
         record.escort = false
-        local text = (record.triggerEnd[1] or "") .. " " .. table.concat(record.objectivesText or {}, " ")
+        local text = (record.triggerEnd[1] or "") .. " " .. ns.Database.EnglishText(record)
         for _, word in ipairs(ESCORT_WORDS) do
             record.escort = record.escort or Util.ContainsIgnoreCase(text, word)
         end
@@ -792,9 +835,12 @@ local function newQuest(record, level, player, after, plain, across)
         end
     end
     stops[#stops + 1] = turnin
+    local value, weapon, reward = questValue(record.id, xp, level, plain)
+    local factor = difficulty(record, level) * sure
+    noteWeapon(reward, pickup, turnin)
     return {
         questId = record.id, xp = xp, stops = stops, after = after,
-        value = questValue(record.id, xp, level, plain) * difficulty(record, level) * sure + killGain(stops),
+        value = value * factor + killGain(stops), weapon = weapon * factor,
     }
 end
 
@@ -827,6 +873,7 @@ local function logQuest(questId, record, entry, level, player)
                 sure = sure * scarceness(stop)
                 if step.entries[1] and step.entries[1].event and Candidates.IsEscort(record) then
                     stop.work = escortSeconds(record, stop.point)
+                    stop.action.seconds = stop.work
                     if since and since < Candidates.ESCORT_LASTS and not entry.foreign then
                         underway, stop.work = #stops, math.max(30, stop.work - since)
                         stop.action.note = L.NOTE_ESCORT_NOW
@@ -838,16 +885,22 @@ local function logQuest(questId, record, entry, level, player)
         end
     end
     -- Already picked up: the work done so far is sunk, so the rest is worth the full XP.
-    local value = questValue(questId, pays, level) * sure
-        * ((entry.ready or not record) and 1 or difficulty(record, level))
+    local value, weapon, reward = questValue(questId, pays, level)
+    local factor = ((entry.ready or not record) and 1 or difficulty(record, level)) * sure
+    if entry.foreign then
+        value, weapon, reward = value - weapon, 0, nil -- and so is the weapon
+    end
     if turnin and missing == 0 then
         stops[#stops + 1] = turnin
-        return { questId = questId, xp = xp, value = value + killGain(stops), stops = stops, underway = underway }
+        noteWeapon(reward, turnin)
+        return { questId = questId, xp = xp, value = value * factor + killGain(stops), weapon = weapon * factor,
+            stops = stops, underway = underway }
     end
     if #stops == 0 then
         return nil
     end
-    local share = value * ns.Scoring.WEIGHTS.objective / (#stops + missing)
+    -- Nobody knows when it can be handed in, so the weapon does not count.
+    local share = (value - weapon) * factor * ns.Scoring.WEIGHTS.objective / (#stops + missing)
     for _, stop in ipairs(stops) do
         stop.gain = stop.gain + share
     end
@@ -913,7 +966,8 @@ function Candidates.RouteQuests(playerState, pickupIds, player, options)
             if options.weight then
                 -- Nobody can take a follow-up yet; those who do the quest before it will.
                 local weight = quest.after and weights[quest.after] or options.weight(quest.questId)
-                weights[quest.questId], quest.value = weight, quest.value * weight
+                local weapon = quest.weapon or 0 -- that is for the player alone
+                weights[quest.questId], quest.value = weight, (quest.value - weapon) * weight + weapon
             end
             quests[#quests + 1] = quest
             known[quest.questId] = true

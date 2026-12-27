@@ -4,7 +4,7 @@
 -- guesses: a wrong tip is worse than none. `src` names the page (warcraft.wiki.gg, CC BY-SA 4.0)
 -- where nothing else is said. Checked 2026-12-23.
 --
--- Tips.QUESTS[questId] = { pickup?, objective?, turnin?, src }; the texts are in Locales/.
+-- Tips.QUESTS[questId] = { pickup?, objective?, turnin?, src }; the names of texts in Locales/.
 --
 -- Tips.NPCS and Tips.OBJECTS hold the height of a place in world yards where the walking map has
 -- one floor above the other and the walk would end on the wrong one.
@@ -17,19 +17,19 @@ local L = ns.L
 Tips.QUESTS = {
     -- Four sources agree on where to jump from: the wiki page, wowpedia.fandom.com, ding80.com and
     -- urgametips.com (for WoW Forever). The walk to that spot comes from Logic/Ledges.lua.
-    [647] = { pickup = L.TIP_FOGGY, src = "Foggy MacKreel" },
+    [647] = { pickup = "TIP_FOGGY", src = "Foggy MacKreel" },
 
-    [290] = { objective = L.TIP_HALYNDOR, turnin = L.TIP_STRONGBOX, src = "Lifting the Curse" },
-    [624] = { turnin = L.TIP_SOGGY_SCROLL, src = "Cortello's Riddle quest chain" },
-    [625] = { turnin = L.TIP_MUSTY_SCROLL, src = "Cortello's Riddle quest chain" },
-    [626] = { turnin = L.TIP_CORTELLO, src = "Cortello's Riddle (3)" },
-    [666] = { objective = L.TIP_ELVEN_GEMS, src = "Goggles of Gem Hunting" },
-    [1149] = { objective = L.TIP_FAITH, turnin = L.TIP_FAITH, src = "Test of Faith (quest)" },
-    [3741] = { objective = L.TIP_HILARY, src = "Hilary's Necklace" },
-    [4770] = { pickup = L.TIP_PAOKA, src = "Thousand Needles questing guide" },
-    [5064] = { objective = L.TIP_SECRET_NOTES, src = "Grimtotem Spying" },
-    [5160] = { turnin = L.TIP_HALEH, src = "The Matron Protectorate" },
-    [6501] = { turnin = L.TIP_HALEH, src = "The Dragon's Eye (quest)" },
+    [290] = { objective = "TIP_HALYNDOR", turnin = "TIP_STRONGBOX", src = "Lifting the Curse" },
+    [624] = { turnin = "TIP_SOGGY_SCROLL", src = "Cortello's Riddle quest chain" },
+    [625] = { turnin = "TIP_MUSTY_SCROLL", src = "Cortello's Riddle quest chain" },
+    [626] = { turnin = "TIP_CORTELLO", src = "Cortello's Riddle (3)" },
+    [666] = { objective = "TIP_ELVEN_GEMS", src = "Goggles of Gem Hunting" },
+    [1149] = { objective = "TIP_FAITH", turnin = "TIP_FAITH", src = "Test of Faith (quest)" },
+    [3741] = { objective = "TIP_HILARY", src = "Hilary's Necklace" },
+    [4770] = { pickup = "TIP_PAOKA", src = "Thousand Needles questing guide" },
+    [5064] = { objective = "TIP_SECRET_NOTES", src = "Grimtotem Spying" },
+    [5160] = { turnin = "TIP_HALEH", src = "The Matron Protectorate" },
+    [6501] = { turnin = "TIP_HALEH", src = "The Dragon's Eye (quest)" },
 }
 
 -- Things quests ask for that merchants have only a few of at a time, so they are often sold out. What the player
@@ -50,5 +50,5 @@ Tips.OBJECTS = {
 ---@return string? text
 function Tips.For(action)
     local tips = Tips.QUESTS[action.questId]
-    return tips and tips[action.kind] or nil
+    return tips and tips[action.kind] and L[tips[action.kind]] or nil
 end

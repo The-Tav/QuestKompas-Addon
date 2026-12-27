@@ -44,7 +44,7 @@ local function companionText(companions)
     if companions.pickup > 0 then
         parts[#parts + 1] = L.ALSO_PICKUP:format(companions.pickup)
     end
-    return L.ALSO_HERE:format(table.concat(parts, ", "))
+    return L.ALSO_HERE:format(table.concat(parts, L.COMMA))
 end
 
 --- What can be done for other quests while the player is in the area of the step.
@@ -102,11 +102,24 @@ local function isSetting(key)
     end
 end
 
-local function addThemes(menu)
-    local themes = menu:CreateButton(L.MENU_THEME)
-    for _, key in ipairs(Theme.Keys()) do
-        themes:CreateRadio(Theme.Get(key).name, function() return ns.Settings.Get("theme") == key end,
-            function() ns.Settings.Set("theme", key) end)
+--- A list in the menu to choose one of.
+---@param choices table module with Keys() and Get(key), which gives the name of its text
+local function addChoices(menu, name, setting, choices)
+    local list = menu:CreateButton(name)
+    for _, key in ipairs(choices.Keys()) do
+        list:CreateRadio(L[choices.Get(key).name], function() return ns.Settings.Get(setting) == key end,
+            function() ns.Settings.Set(setting, key) end)
+    end
+    return list
+end
+
+--- How long to stay in a zone, and which one it is about: the player may have come to another in the meantime.
+local function addStyle(menu)
+    local list = addChoices(menu, L.MENU_STYLE, "playStyle", ns.Style)
+    local here = ns.Style.OfferHere(playerMapId())
+    if here then
+        list:CreateDivider()
+        list:CreateButton(L.STYLE_HERE:format(ns.Zones.MapName(here)), ns.Style.FinishHere)
     end
 end
 
@@ -114,7 +127,7 @@ end
 local function addAutomatic(menu)
     local automatic = menu:CreateButton(L.MENU_AUTOMATIC)
     for _, spec in ipairs(ns.Commands.AUTOMATIC) do
-        automatic:CreateCheckbox(spec.label, isSetting(spec.key), toggleSetting(spec.key))
+        automatic:CreateCheckbox(L[spec.label], isSetting(spec.key), toggleSetting(spec.key))
     end
 end
 
@@ -140,6 +153,7 @@ function MainFrame.OpenMenu(owner)
         root:CreateTitle(L.TITLE)
         addStep(root)
         root:CreateCheckbox(L.MENU_ROUTE, isSetting("routeMode"), toggleSetting("routeMode"))
+        addStyle(root)
         root:CreateCheckbox(L.OPT_MAPROUTE, isSetting("mapRoute"), toggleSetting("mapRoute"))
         root:CreateCheckbox(L.OPT_MINIMAPROUTE, isSetting("minimapRoute"), toggleSetting("minimapRoute"))
         root:CreateCheckbox(L.MENU_SHOWARROW, isSetting("showArrow"), toggleSetting("showArrow"))
@@ -148,7 +162,7 @@ function MainFrame.OpenMenu(owner)
         root:CreateCheckbox(L.MENU_LOCK, isSetting("locked"), toggleSetting("locked"))
         root:CreateDivider()
         addAutomatic(root)
-        addThemes(root)
+        addChoices(root, L.MENU_THEME, "theme", Theme)
         root:CreateButton(L.MENU_DIARY, function() ns.DiaryFrame.Toggle() end)
         root:CreateButton(L.MENU_CLEANUP, function() ns.CleanupFrame.Open() end)
         root:CreateButton(L.MENU_RESET, function() ns.Commands.Handle("reset") end)
@@ -649,6 +663,9 @@ local function renderFooter(view)
         lines[#lines + 1] = Theme.Say("warn", L.STATUS_LOG_FULL:format(state.numQuests, state.maxQuests))
             .. (ns.Cleanup.FindsAny() and " " .. L.STATUS_LOG_CLEANUP or "")
     end
+    if view.finishing then
+        lines[#lines + 1] = L.STYLE_LEFT:format(view.finishing.name, view.finishing.count)
+    end
     if view.nextZone then
         local zone = view.nextZone
         local text = zone.planned and L.NEXT_ZONE_PLANNED or L.NEXT_ZONE
@@ -670,7 +687,9 @@ end
 local function renderNotices(view)
     frame.town:Fill(ns.Notices.Town(view.town))
     local notices = ns.Notices.Nearby(view.nearby)
-    notices[#notices + 1] = ns.Notices.Cleanup(ns.Cleanup.Offer())
+    if not ns.WelcomeFrame.IsOpen() then -- else it is said there
+        notices[#notices + 1] = ns.Notices.Cleanup(ns.Cleanup.Offer())
+    end
     notices[#notices + 1] = ns.Notices.Dungeon(view.dungeon)
     notices[#notices + 1] = ns.Notices.Party(view.group)
     frame.notices:Fill(notices)

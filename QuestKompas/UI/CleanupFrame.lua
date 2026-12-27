@@ -63,7 +63,7 @@ function CleanupFrame.Question(rows, items)
     end
     if items[1] then
         lines[#lines + 1] = ""
-        lines[#lines + 1] = L.CLEANUP_ASK_ITEMS:format(table.concat(items, ", "))
+        lines[#lines + 1] = L.CLEANUP_ASK_ITEMS:format(table.concat(items, L.COMMA))
     end
     return table.concat(lines, "\n")
 end

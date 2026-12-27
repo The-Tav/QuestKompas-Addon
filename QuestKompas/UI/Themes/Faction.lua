@@ -3,7 +3,6 @@
 -- The fields are explained in UI/Themes/Classic.lua.
 
 local _, ns = ...
-local L = ns.L
 
 local SHEET = "Interface\\FrameGeneral\\UIFrame%s"
 local PIXELS = 1024 -- the sheets are square
@@ -79,8 +78,8 @@ local function under(frame, ...)
 end
 
 local theme = {
-    name = L.THEME_FACTION,
-    note = L.THEME_FACTION_NOTE,
+    name = "THEME_FACTION",
+    note = "THEME_FACTION_NOTE",
     difficulty = true,
     colors = {
         text = { 1, 1, 1 },

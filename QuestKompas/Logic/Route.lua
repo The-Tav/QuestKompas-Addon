@@ -85,6 +85,8 @@ Route.FARM_GAIN = 1.2
 ---@class RouteQuest
 ---@field questId number
 ---@field value number XP after weighting for difficulty
+---@field weapon number? the part of the value that is for a better weapon (ns.Weapons). The player uses one, so of
+---                      several in a route only the best counts
 ---@field stops RouteStop[] pick-up first, turn-in last; the objectives between them in any order
 ---@field after number? questId that must be turned in first (chain follow-up)
 ---@field farm boolean? one stop of farming (ns.Farming); `resize` fits it to the XP earned before it
@@ -92,6 +94,7 @@ Route.FARM_GAIN = 1.2
 ---@field xp number? XP shown to the player (value is what the planner optimises)
 ---@field from table? point: where the player comes ashore for it, when it is on another continent
 ---@field underway number? which of its stops the player is in the middle of and cannot leave (an escort)
+---@field now RouteStop[]? those of its stops that come before anything else, whatever they pay (ns.Style)
 
 --- Seconds on foot between two points.
 function Route.Walk(a, b)
@@ -151,6 +154,7 @@ end
 -- creatures that another quest of about the same level wants too. Whoever has both does them in one go.
 
 local anyTwins = false -- whether any of the quests that a route is planned with share creatures
+local manyWeapons = false -- whether more than one of them gives a better weapon
 
 --- Notes on each stop which stops of other quests its kills help along.
 ---@param quests RouteQuest[]
@@ -222,6 +226,20 @@ local function doneBefore(route)
     return done
 end
 
+--- What the quests of a route count for better weapons that the player will not use, for having a better one.
+---@return number xp
+local function spareWeapons(route)
+    local all, best = 0, 0
+    for index = 1, manyWeapons and #route or 0 do
+        local stop = route[index]
+        local weapon = stop.index == 1 and stop.quest.weapon
+        if weapon then
+            all, best = all + weapon, math.max(best, weapon)
+        end
+    end
+    return all - best
+end
+
 --- What kills that count twice save a route.
 ---@return number seconds, number xp what the kills are counted for once too often in the quests' values
 local function savedBy(route)
@@ -238,6 +256,13 @@ local function savedBy(route)
         end
     end
     return seconds, xp
+end
+
+--- What the quests of a route are worth less together than one by one.
+---@return number xp
+local function countedTwice(route)
+    local _, xp = savedBy(route)
+    return xp + spareWeapons(route)
 end
 
 --- Seconds to walk the route from the start and do every stop.
@@ -441,7 +466,7 @@ local function firstTwin(route, quest)
 end
 
 --- Inserts all of a quest's stops at their cheapest legal places.
----@return table? newRoute, number addedSeconds, number sharedXp what its kills are counted for once too often
+---@return table? newRoute, number addedSeconds, number sharedXp what its kills or its weapon count for in vain
 local function insertQuest(start, route, quest, turnInPosition)
     local earliest = 1
     if quest.after then
@@ -477,12 +502,13 @@ local function insertQuest(start, route, quest, turnInPosition)
     if not added then
         return nil, math.huge, 0
     end
+    local spare = quest.weapon and spareWeapons(candidate) - spareWeapons(route) or 0
     if not quest.hasTwins then
-        return candidate, added, 0
+        return candidate, added, spare
     end
     local seconds, xp = savedBy(route)
     local saved, shared = savedBy(candidate)
-    added, shared = added + seconds - saved, shared - xp
+    added, shared = added + seconds - saved, shared - xp + spare
     -- It may pay to fetch the quest before the work it has in common with another begins.
     local twin = mustBeTaken(quest) and firstTwin(route, quest)
     if twin and twin >= earliest then
@@ -491,7 +517,7 @@ local function insertQuest(start, route, quest, turnInPosition)
         local otherSaved, otherShared = savedBy(other)
         more = more and more + seconds - otherSaved
         if more and more < added then
-            return other, more, otherShared - xp
+            return other, more, otherShared - xp + spare
         end
     end
     return candidate, added, shared
@@ -553,13 +579,15 @@ local function byParent(quests)
 end
 
 --- XP per second of a whole route, with the time that quests take besides their stops. One that is over
---- before the horizon does not count as faster than its XP is over that long: what comes next is not known.
+--- before the horizon does not count as faster than its XP is over that long: what comes next is not known. A better
+--- weapon does not count: it is worth its time once, and other quests are not measured against it.
 local function paceOf(start, route)
     local value, seconds, counted = 0, Route.Cost(start, route), {}
     for _, stop in ipairs(route) do
         if not counted[stop.quest] then
             counted[stop.quest] = true
-            value, seconds = value + stop.quest.value, seconds + Route.QUEST_OVERHEAD
+            value = value + stop.quest.value - (stop.quest.weapon or 0)
+            seconds = seconds + Route.QUEST_OVERHEAD
         end
     end
     local _, shared = savedBy(route)
@@ -746,8 +774,7 @@ local function without(start, route, quest, cost, shared)
             rest[#rest + 1] = stop
         end
     end
-    local _, stillShared = savedBy(rest)
-    return rest, cost - Route.Cost(start, rest) + count * Route.QUEST_OVERHEAD, value - shared + stillShared
+    return rest, cost - Route.Cost(start, rest) + count * Route.QUEST_OVERHEAD, value - shared + countedTwice(rest)
 end
 
 --- Takes the quests out that do not pay for the time they add, the worst first.
@@ -757,8 +784,7 @@ end
 local function trim(start, route, pace, planned, yield)
     while true do
         local cost, best, loss = Route.Cost(start, route), nil, 0
-        local _, shared = savedBy(route)
-        local looked = {}
+        local shared, looked = countedTwice(route), {}
         for _, stop in ipairs(route) do
             local quest = stop.quest
             if not looked[quest] and not quest.farm and not (planned and planned[quest.questId] == "goal") then
@@ -828,7 +854,7 @@ end
 ---@param pace number? XP per second that comes after the route; without it a short one looks poor
 function Route.Worth(start, route, pace)
     local horizon = Route.HORIZON
-    local worth, seconds, previous, killed = 0, 0, start, {}
+    local worth, seconds, previous, killed, weapon = 0, 0, start, {}, 0
     local done = doneBefore(route)
     for i = 1, #route do
         local stop = route[i]
@@ -847,7 +873,10 @@ function Route.Worth(start, route, pace)
         end
         seconds = seconds + work
         if stop.index == #quest.stops then
-            worth = worth + (quest.value - killed[quest]) * math.exp(-seconds / horizon)
+            local better = math.max(0, (quest.weapon or 0) - weapon)
+            worth = worth + (quest.value - killed[quest] - (quest.weapon or 0) + better)
+                * math.exp(-seconds / horizon)
+            weapon = weapon + better
         end
     end
     return worth + (pace or 0) * horizon * math.exp(-seconds / horizon)
@@ -931,13 +960,15 @@ local function prospect(start, quests)
         return first > second or (first == second and a.questId < b.questId)
     end)
     local away = travel(start, quests[1].stops[1].point)
-    local worth, spent, leader = 0, 0, nil
+    local worth, spent, leader, weapon = 0, 0, nil, 0
     for _, quest in ipairs(quests) do
         if not quest.after and (not leader or spent < Route.HORIZON / 2 and quest.value > leader.value) then
             leader = quest
         end
         spent = spent + seconds[quest]
-        worth = worth + quest.value * math.exp(-(away + spent) / Route.HORIZON)
+        local better = math.max(0, (quest.weapon or 0) - weapon)
+        worth = worth + (quest.value - (quest.weapon or 0) + better) * math.exp(-(away + spent) / Route.HORIZON)
+        weapon = weapon + better
     end
     return worth, leader
 end
@@ -1050,15 +1081,28 @@ local function stayOnCourse(start, route, first, pace)
     return route
 end
 
+--- A quest with other stops, for a plan with only a part of it.
+local function sameBut(quest, stops)
+    local other = {}
+    for key, value in pairs(quest) do
+        other[key] = value
+    end
+    other.stops, other.now = stops, nil
+    return other
+end
+
 --- The plan when the player is in the middle of something: that first, and the rest from where it ends.
 local function planFrom(start, quests, busy, options)
     -- The quests are looked at again after this, so what is left of this one is a copy.
-    local left, others = {}, {}
-    for key, value in pairs(busy) do
-        left[key] = value
-    end
-    left.stops, left.underway = copy(busy.stops), nil
+    local others, left = {}, sameBut(busy, copy(busy.stops))
+    left.underway = nil
     local first = table.remove(left.stops, busy.underway)
+    for _, stop in ipairs(busy.now or {}) do
+        if stop ~= first then
+            left.now = left.now or {}
+            table.insert(left.now, stop)
+        end
+    end
     for _, quest in ipairs(quests) do
         if quest ~= busy then
             others[#others + 1] = quest
@@ -1076,28 +1120,12 @@ local function planFrom(start, quests, busy, options)
     return plan
 end
 
----@param start table { continent, wx, wy }
----@param quests RouteQuest[]
----@param options table? { maxStops = n, travel = fun(a, b): seconds, flight?, known = table?, yield = fun()?,
----                        room = number? (quests there is room for in the log),
----                        previous = RouteStop[]? (the last plan's stops),
----                        goal = table? (the step of that plan the player is on the way to, which the new one keeps
----                        when they are nearly there: { key, point, nearest = yards from it at best }),
----                        pace = number? (the last plan's pace: then only that plan is carried on, which is
----                        much less work than comparing it with new ones),
----                        farms = RouteQuest[]? (from ns.Farming), farmFreely = boolean? (else
----                        only when there is nothing else to do) }
----@return table plan { stops = RouteStop[], seconds = n, xp = n, earns = n, quests = n, pace = n,
----                     underway = boolean? (the player is in the middle of the first stop and cannot leave it) }
-function Route.Plan(start, quests, options)
-    for _, quest in ipairs(quests) do
-        if quest.underway then
-            return planFrom(start, quests, quest, options)
-        end
-    end
-    local maxStops, goal = options and options.maxStops or Route.MAX_STOPS, options and options.goal
-    local yield = options and options.yield or function() end
-    logRoom = options and options.room or math.huge
+--- The best plan there is. The arguments are those of Route.Plan, and one more option: `everything` for a plan with
+--- all that fits in, whatever it pays.
+local function planBest(start, quests, options)
+    local maxStops, goal = options.maxStops or Route.MAX_STOPS, options.goal
+    local yield = options.yield or function() end
+    logRoom = options.room or math.huge
     travelBy(options)
     goal = goal and travel(start, goal.point) <= Route.NEARLY_SECONDS and goal or nil
     local usable, farms, leads = {}, {}, byParent(quests)
@@ -1107,13 +1135,18 @@ function Route.Plan(start, quests, options)
         end
     end
     findTwins(usable)
-    for _, farm in ipairs(options and options.farms or {}) do
+    local weapons = 0
+    for _, quest in ipairs(usable) do
+        weapons = weapons + ((quest.weapon or 0) > 0 and 1 or 0)
+    end
+    manyWeapons = weapons > 1
+    for _, farm in ipairs(options.farms or {}) do
         if farm.resize(0) then
             farms[#farms + 1] = link(farm)
         end
     end
     local planned
-    if options and options.previous then
+    if options.previous then
         planned = {}
         for _, stop in ipairs(options.previous) do
             local isGoal = goal and ns.Together.Has(stop.action or stop, goal.key)
@@ -1135,7 +1168,7 @@ function Route.Plan(start, quests, options)
         return copy(plan.route)
     end
 
-    local pace = options and options.pace
+    local pace = options.pace
 
     -- A plan without what does not pay for its time at that pace, and filled up with what does.
     local function draft(seed)
@@ -1164,8 +1197,16 @@ function Route.Plan(start, quests, options)
 
     --- The last plan, from where the player is now.
     local function carry(carriable)
-        local seed = options and options.previous and carryOn(carriable, options.previous)
+        local seed = options.previous and carryOn(carriable, options.previous)
         return seed and draft(seed)
+    end
+
+    --- The last plan or a fresh one.
+    local function better(carried, fresh)
+        if carried and goal and hasStep(carried.route, goal.key) and not hasStep(fresh.route, goal.key) then
+            return carried -- better or not: the player is nearly there
+        end
+        return carried and standing(carried) * Route.SWITCH_GAIN >= standing(fresh) and carried or fresh
     end
 
     --- The best plan there is, made from nothing.
@@ -1200,18 +1241,27 @@ function Route.Plan(start, quests, options)
         end
         -- Two plans can be almost equally good, and which one is ahead changes as the player
         -- walks. So the last plan goes on unless a fresh one is clearly better.
-        local carried = carry(carriable)
-        if carried and goal and hasStep(carried.route, goal.key) and not hasStep(best.route, goal.key) then
-            return carried -- better or not: the player is nearly there
+        return better(carry(carriable), best)
+    end
+
+    --- Everything there is, for as long as there is room: nothing has to pay for its time.
+    local function all()
+        local again = pace ~= nil
+        pace = 0
+        local carried = carry(usable)
+        if carried and again then
+            return carried
         end
-        return carried and standing(carried) * Route.SWITCH_GAIN >= standing(best) and carried or best
+        return better(carried, draft({}))
     end
 
     local best
-    if pace and options.previous then
+    if options.everything then
+        best = all()
+    elseif pace and options.previous then
         best = carry(appendAll(copy(usable), farms))
     end
-    if not best or #best.route == 0 then
+    if not best or #best.route == 0 and not options.everything then
         best = afresh()
     end
     local route = best.route
@@ -1221,7 +1271,7 @@ function Route.Plan(start, quests, options)
             keepPlace(stop, goal.point) -- of several places for it, the one the player is going to
         end
     end
-    local target = options and options.previous and options.previous[1]
+    local target = options.previous and options.previous[1]
     route = target and stayOnCourse(start, route, target, pace) or route
     resizeFarms(route)
     tidySameSpot(route)
@@ -1229,12 +1279,138 @@ function Route.Plan(start, quests, options)
     for stop, share in pairs(doneBefore(route) or {}) do
         stop.work, stop.gain = workOf(stop) * (1 - share), (stop.gain or 0) * (1 - share)
     end
-    anyTwins = false
+    anyTwins, manyWeapons = false, false
     local plan = Route.Summarize(start, route)
     plan.pace = pace -- what the player's time was reckoned to be worth
     logRoom = math.huge
     travelDone(start)
     return plan
+end
+
+Route.WORTH_GOING_ON = 4 -- with room for fewer stops than this, what comes after the things to do first is left out
+
+--- The stops of a quest that come before anything else, and with them the step the player is nearly at.
+---@param goal table? { key }
+---@return RouteStop[]? stops nil when there are none
+local function withGoal(quest, goal)
+    for _, stop in ipairs(goal and quest.stops or {}) do
+        if ns.Together.Has(stop.action or stop, goal.key) then
+            local now, isIn = {}, {}
+            for _, other in ipairs(quest.now or {}) do
+                isIn[other] = true
+            end
+            isIn[stop] = true
+            for _, other in ipairs(quest.stops) do
+                now[#now + 1] = isIn[other] and other or nil
+            end
+            return now
+        end
+    end
+    return quest.now
+end
+
+--- The plan when the player wants some things done before anything else, whatever they pay (ns.Style): those first,
+--- and the rest from where that ends.
+local function planInTurn(start, quests, options)
+    local maxStops = options.maxStops or Route.MAX_STOPS
+    local function plan(from, some, changes)
+        return planBest(from, some, setmetatable(changes, { __index = options }))
+    end
+    travelBy(options)
+    local goal = options.goal
+    goal = goal and travel(start, goal.point) <= Route.NEARLY_SECONDS and goal or nil
+    local first = {}
+    for _, quest in ipairs(quests) do
+        local now = withGoal(quest, goal)
+        if now then
+            local some = quest
+            if #now < #quest.stops then
+                -- The rest of it leads somewhere else, so what the quest itself pays is not earned yet.
+                some = sameBut(quest, copy(now))
+                some.partial, some.xp = true, 0
+            end
+            first[#first + 1] = some
+        end
+    end
+    local route = plan(start, first, { everything = true, pace = options.pace and 0, farms = {} }).stops
+
+    -- What that leaves of the other quests, and of these.
+    local planned, turnedIn, room, gained = {}, {}, options.room or math.huge, 0
+    for _, stop in ipairs(route) do
+        planned[stop] = true
+        room, gained = room - takes(stop), gained + earned(stop)
+        if stop.index == #stop.quest.stops and not stop.quest.partial then
+            turnedIn[stop.quest.questId] = true
+        end
+    end
+    local others = {}
+    for _, quest in ipairs(quests) do
+        local stops, value = {}, quest.value
+        for _, stop in ipairs(quest.stops) do
+            if planned[stop] then
+                value = value - (stop.gain or 0)
+            else
+                stops[#stops + 1] = stop
+            end
+        end
+        if #stops > 0 then
+            local left = sameBut(quest, stops)
+            left.value = value
+            left.after = not turnedIn[quest.after or 0] and quest.after or nil
+            left.needXp = quest.needXp and quest.needXp > gained and quest.needXp - gained or nil
+            others[#others + 1] = left
+        end
+    end
+    local rest
+    if #route == 0 or maxStops - #route >= Route.WORTH_GOING_ON then
+        rest = plan(route[1] and endOf(route[#route]) or start, others, { maxStops = maxStops - #route, room = room,
+            farms = #route == 0 and options.farms or {}, goal = false }) -- the goal is in the first part
+        for _, stop in ipairs(rest.stops) do
+            planned[stop] = true
+        end
+        appendAll(route, rest.stops)
+    end
+
+    -- From here on a quest that is planned to its end is one quest again.
+    for _, quest in ipairs(quests) do
+        local whole = true
+        for _, stop in ipairs(quest.stops) do
+            whole = whole and planned[stop]
+        end
+        if whole then
+            link(quest)
+        end
+    end
+    travelBy(options)
+    local result = Route.Summarize(start, route)
+    result.pace = rest and rest.pace or 0
+    travelDone(start)
+    return result
+end
+
+---@param start table { continent, wx, wy }
+---@param quests RouteQuest[]
+---@param options table? { maxStops = n, travel = fun(a, b): seconds, flight?, known = table?, yield = fun()?,
+---                        room = number? (quests there is room for in the log),
+---                        previous = RouteStop[]? (the last plan's stops),
+---                        goal = table? (the step of that plan the player is on the way to, which the new one keeps
+---                        when they are nearly there: { key, point, nearest = yards from it at best }),
+---                        pace = number? (the last plan's pace: then only that plan is carried on, which is
+---                        much less work than comparing it with new ones),
+---                        farms = RouteQuest[]? (from ns.Farming), farmFreely = boolean? (else
+---                        only when there is nothing else to do) }
+---@return table plan { stops = RouteStop[], seconds = n, xp = n, earns = n, quests = n, pace = n,
+---                     underway = boolean? (the player is in the middle of the first stop and cannot leave it) }
+function Route.Plan(start, quests, options)
+    local plan = planBest
+    for _, quest in ipairs(quests) do
+        if quest.underway then
+            return planFrom(start, quests, quest, options)
+        elseif quest.now then
+            plan = planInTurn
+        end
+    end
+    return plan(start, quests, options or {})
 end
 
 --- Sets how each stop is reached from the one before: yards, and the ride when that is faster.
@@ -1527,8 +1703,9 @@ Route.SPARSE_WORK = 0.6    -- how much thinner spawns slow the work down, at fir
 ---@param clusters table[] from Route.Clusters
 ---@param anchors table[] points
 ---@param work number seconds in the most crowded place
----@param look (fun(cluster: table): number, number?)? a closer look at a place: seconds of work, XP from kills
----@return table[] options { point, work, gain? }, best first
+---@param look (fun(cluster: table): number, number?)? a closer look at a place: seconds of work, XP from kills, kills,
+---             seconds from one creature to the next
+---@return table[] options { point, work, gain?, kills?, between? }, best first
 function Route.Options(clusters, anchors, work, look)
     local options = {}
     local densest = clusters[1] and clusters[1].count or 1
@@ -1556,7 +1733,7 @@ function Route.Options(clusters, anchors, work, look)
     if look then
         keepBest(Route.MAX_LOOKS)
         for _, option in ipairs(options) do
-            option.work, option.gain, option.kills = look(clusters[option.order])
+            option.work, option.gain, option.kills, option.between = look(clusters[option.order])
             option.cost = option.nearest + option.work
         end
     end

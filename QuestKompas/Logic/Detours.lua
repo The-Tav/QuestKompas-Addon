@@ -324,7 +324,12 @@ function Detours.Look(player, stops, quests, yield)
         while ride and ride.from do
             local first = ns.Travel.FirstOf(ride)
             ask(from, first.from)
-            from, ride = first.to, first ~= ride and { from = ride.from, to = ride.to } or nil
+            from = first.to
+            if first ~= ride then
+                ride = { from = ride.from, to = ride.to, onward = ride.onward } -- after the flight to the dock
+            else
+                ride = ride.onward
+            end
         end
         from = ride and ride.hearth or from
         ask(from, stop.point)

@@ -9,10 +9,10 @@ local L, Util, Theme = ns.L, ns.Util, ns.Theme
 
 -- "Pick up from Krang Stonehoof": the step in one sentence when its detail names who to go to.
 local SENTENCES = {
-    turnin = { with = L.STEP_TURNIN_AT, without = L.STEP_TURNIN },
-    pickup = { with = L.STEP_PICKUP_FROM, without = L.STEP_PICKUP },
-    train = { with = L.STEP_TALK_TO }, repair = { with = L.STEP_TALK_TO }, sell = { with = L.STEP_TALK_TO },
-    food = { with = L.STEP_TALK_TO }, drink = { with = L.STEP_TALK_TO }, ammo = { with = L.STEP_TALK_TO },
+    turnin = { with = "STEP_TURNIN_AT", without = "STEP_TURNIN" },
+    pickup = { with = "STEP_PICKUP_FROM", without = "STEP_PICKUP" },
+    train = { with = "STEP_TALK_TO" }, repair = { with = "STEP_TALK_TO" }, sell = { with = "STEP_TALK_TO" },
+    food = { with = "STEP_TALK_TO" }, drink = { with = "STEP_TALK_TO" }, ammo = { with = "STEP_TALK_TO" },
 }
 
 local function record(action)
@@ -68,16 +68,16 @@ function Steps.Sentence(entry, playerMapId)
     local words, text = SENTENCES[action.kind], action.detail or ""
     if words then
         local who = entry.point.label or action.detail -- several may give the quest; this is the one to go to
-        text = who and words.with:format(who) or words.without or ""
+        text = who and L[words.with]:format(who) or words.without and L[words.without] or ""
     elseif entry.point.sold and entry.point.label then
-        text = L.STEP_BUY:format(entry.point.label, (text:gsub("\n", ", ")))
+        text = L.STEP_BUY:format(entry.point.label, (text:gsub("\n", L.COMMA)))
     end
     if entry.point.uiMapId ~= playerMapId then
         local zone = ns.Zones.MapName(entry.point.uiMapId)
         if text == "" then
             text = zone
         else
-            text = text:gsub("\n", ", ") -- the zone goes for all of them
+            text = text:gsub("\n", L.COMMA) -- the zone goes for all of them
             text = (words and L.STEP_IN_ZONE or L.STEP_ZONE):format(text, zone)
         end
     end
@@ -86,8 +86,8 @@ end
 
 --- "[33] Syndicate Assassins, 0/8 Syndicate Thief slain": another quest in a line of its own.
 function Steps.InOneLine(action)
-    local detail = action.detail and action.detail:gsub("\n", ", ")
-    return detail and Steps.ColoredTitle(action) .. ", " .. detail or Steps.ColoredTitle(action)
+    local detail = action.detail and action.detail:gsub("\n", L.COMMA)
+    return detail and Steps.ColoredTitle(action) .. L.COMMA .. detail or Steps.ColoredTitle(action)
 end
 
 --- What else there is to know before going: what it is on the way to, for which dungeon, for whom, whether to go
@@ -108,7 +108,7 @@ function Steps.Notes(entry, color)
     end
     parts[#parts + 1] = ns.Area.Round(entry) and L.WALKS or nil
     parts[#parts + 1] = action.note
-    return Util.Capitalize(table.concat(parts, ", "))
+    return Util.Capitalize(table.concat(parts, L.COMMA))
 end
 
 --- "1,000 XP (13% of a level)", nil when it gives none.
@@ -135,10 +135,16 @@ function Steps.Travel(how)
         return L.HEARTH_HINT:format(how.name or ns.Zones.MapName(how.hearth.uiMapId))
     end
     if how.transport then
-        local ride = Steps.Ride(how)
-        return how.before
-            and L.FLY_TRANSPORT_HINT:format(how.before.from.name, how.before.to.name, ride, how.from.name, how.to.name)
-            or L.TRANSPORT_HINT:format(ride, how.from.name, how.to.name)
+        local ride, before = Steps.Ride(how), how.before
+        local text
+        if before then
+            text = L.FLY_TRANSPORT_HINT:format(before.from.name, before.to.name, ride, how.from.name, how.to.name)
+        elseif how.transport == "portal" then
+            text = L.PORTAL_HINT:format(how.from.name, how.to.name)
+        else
+            text = L.TRANSPORT_HINT:format(ride, how.from.name, how.to.name)
+        end
+        return how.onward and L.ONWARD_HINT:format(text, Steps.Ride(how.onward), how.onward.to.name) or text
     end
     return L.FLY_HINT:format(how.from.name, how.to.name)
 end

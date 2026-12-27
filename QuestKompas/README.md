@@ -11,13 +11,17 @@ QuestKompas looks at your level, race and class, the quests you have turned in a
 
 Class quests come first, a dungeon is suggested when your quests make it pay, and a friend with the addon can follow the same route as you.
 
-The route follows quest chains three steps down, uses the flight paths you know, boats, zeppelins and the Deeprun Tram, and your Hearthstone once it knows where it is bound. It learns your running speed, and the time and XP per kill, while you play. Red quests (5+ levels above you) are left out until you are ready for them, also those in your log, and orange ones count less. So do quests against elites near your level, which say *Elites, bring a group*. Quests in your log that QuestieDB does not know are placed where the game's own map shows them.
+The route follows quest chains three steps down, uses the flight paths you know, boats, zeppelins, skyships and the Deeprun Tram, and your Hearthstone once it knows where it is bound. While you play it learns your running speed, how long your fights take, how often you die and how long you are on your way, for each character, and plans with that. Red quests (5+ levels above you) are left out until you are ready for them, also those in your log, and orange ones count less. So do quests against elites near your level, which say *Elites, bring a group*. Quests in your log that QuestieDB does not know are placed where the game's own map shows them.
 
 ## Requirements
 
 - WoW Forever (client 1.60.x, TOC 16001)
 - [QuestieDB](https://www.curseforge.com/wow/addons/questiedb) (required, quest data). The CurseForge release (contract 6) works.
 - [Questie](https://www.curseforge.com/wow/addons/questie) (optional, recommended). With Questie installed, QuestKompas also uses Questie's list of quests that exist in the data but not in the game.
+
+## Languages
+
+English, German, French, Spanish (Spain and Latin America), Brazilian Portuguese, Russian, Korean and Chinese (simplified and traditional). The addon follows the language of the game. Danish as well, which the game does not come in: choose it under *Language* in the options or in the start window, or type `/qk language dansk`. The names of quests, people and places stay as the game has them. The translations have not been read by native speakers yet, so corrections are welcome: they are in `Locales/`.
 
 ## Installation
 
@@ -29,15 +33,31 @@ World of Warcraft\_forever_\Interface\AddOns\
 
 ## Use
 
+**The first time**
+
+A small window asks how you want it: the language, the theme, your play style, what the addon may do by itself, and whether to clean up your quest log. What you click takes effect at once (another language after the interface is loaded again), and all of it can be changed later in the options. `/qk setup` opens the window again.
+
 **The window**
 
 It is written like the game's own quest log: `[12] Dark Storms` in the colour the game gives that level, with the game's own icons. `[12+]` is a quest for a group.
 
 - **The next step** is at the top: the quest, what to do (*Pick up from Krang Stonehoof*, *Fizzle's Claw: 0/1*) and how far it is. Objectives of a quest that are done in the same place are one step with a line for each count, and the step is done when the last of them is. If there is more to do at the same place, it says so (*Also here: pick up 2*, or what another quest in your log wants there). Point at it for the XP, right-click for a menu.
-- **Route**: the next stops with number, icon and distance from the stop before, or *fly*, *boat* or *hearth* where that is faster. *Level 11* stands by the turn-in or the farming that takes you there. Below the list: the *next zone* when the current one is nearly done (with the boat or zeppelin to take), and where to set your Hearthstone when it is bound far away.
+- **Route**: the next stops with number, icon and distance from the stop before, or *fly*, *boat* or *hearth* where that is faster. *Level 11* stands by the turn-in or the farming that takes you there. Below the list: the *next zone* when the current one is nearly done (with the boat, zeppelin or skyship to take), and where to set your Hearthstone when it is bound far away.
 - **The bar** shows your level and how long the next one takes at your pace. The second colour is what the route will add. Click it for your leveling stats.
 
 Drag the window by its title.
+
+**Your play style**
+
+The fastest route goes wherever you get the most XP for your time. If you would rather not be sent to another zone for that, choose under *Play style* in the right-click menu or in the options, or type `/qk style <word>`. It changes at once.
+
+| Play style | What the route does | Word |
+|---|---|---|
+| **As fast as possible** | Goes where the most XP is. This is the default. | `fast` |
+| **Balanced** | Stays in a zone a while longer. Another one has to pay about half as much again. | `balanced` |
+| **Finish the zone** | Does everything worth doing in a zone, and then goes on to the next. The line under the list says how much there is to do. | `zone` |
+
+*Finish the zone* leaves out what is grey, for a group or in a dungeon, and the few quests that take far too long for what they give. When you go somewhere else and do quests there, it notices after a minute; *Stay in Westfall instead* in the menu does it at once.
 
 **Themes**
 
@@ -57,7 +77,7 @@ The world map shows the way you have to walk, from you and through every stop, w
 
 - **Solid line**: the way to walk, round hills, cliffs and water.
 - **Dots**: straight there. The shortest way is still being worked out, or nobody has shown the addon the way yet.
-- **Dashes**: a flight path, boat, zeppelin or tram.
+- **Dashes**: a flight path, boat, zeppelin, skyship or tram.
 - **Circle**: an area to farm in. On the minimap it is a ring of dots.
 
 The button in the map's top left corner turns the way on and off (right-click for more). So does *Walking route on the world map* in the options, and `/qk map`. The minimap shows the next stretch as dots on the ground.
@@ -89,6 +109,8 @@ Addons can't read the terrain, so the arrow can't know about hills and cliffs by
 
 **Rewards**: when you can choose between rewards, a coin marks the one that sells for the most, and a green arrow marks a weapon that does more damage per second than yours. The tooltip has the numbers. It goes by the kind of weapon your class levels with, and druids get no arrow because their forms do not use the weapon's damage. You always choose yourself.
 
+**Better weapons**: a quest that gives a weapon better than yours counts for more than its XP, because every fight after it is shorter. The route reckons what that saves over the next levels and does the quest earlier when it pays; the step then says what the weapon does and what yours does. Only the best of several counts, and only when your class can use it. How much of your damage comes from the weapon and how soon you would find another one are assumptions. Turn it off with *Better weapons early* in the options.
+
 **At a flight master**: when the route goes on with a flight, a button on the flight map takes you there, and that flight point is lit up.
 
 **At merchants and quest givers** QuestKompas can do four things by itself. All are off until you turn them on, in the options, in the right-click menu under *Quest givers and merchants* or with `/qk auto`:
@@ -110,7 +132,7 @@ Hold Shift while you talk to someone to skip it that time.
 
 **With a friend**: when others in your party have QuestKompas, you all follow one route. It is planned on one computer (the party leader's, if they have the addon) and sent to the others. A quest counts once for each of you it helps, so the ones you both have come first, and each stop says who it is for. A line under the list names a quest worth sharing. With a friend who does not have the addon, the quests you have in common still come first in your own route. It is off in raids, and pauses while the game does not let addons talk. For this your quest log, your progress and the quests you can take are sent to the party, and to nobody else.
 
-**Leveling stats** (`/qk stats`, or a click on the bar at the bottom of the window) show your XP per hour over the last half hour, the time to the next level, this session, and the time each level took. *XP earned against the plan* compares the XP the route promised with what you really earned, once it has 20 minutes to go by. At each level-up a short summary shows how the level went. Time away from the keyboard does not count.
+**Leveling stats** (`/qk stats`, or a click on the bar at the bottom of the window) show your XP per hour over the last half hour, the time to the next level, this session, and the time each level took. *Measured while you play* shows what the route has learned about this character: your XP per hour on the route next to what the plan had for the same steps, how long a fight takes you and how long the route began with, your deaths, and how much longer your ways are than the distance says. Point at a line to see what it is made of. The route plans with these numbers. At each level-up a short summary shows how the level went. Time away from the keyboard does not count.
 
 **The Hearthstone**: the game only tells addons the name of the bind place. QuestKompas learns where it is when you bind at an innkeeper or the first time you use the Hearthstone.
 
@@ -124,14 +146,17 @@ Hold Shift while you talk to someone to skip it that time.
 | `/qk waypoint` | The game's own map pin on every step on or off (off from the start) |
 | `/qk auto <word>` | Turn `accept`, `turnin`, `sell` or `repair` on or off; without a word, list them |
 | `/qk route` | Switch between a route and the nearest step |
+| `/qk style <word>` | How long to stay in a zone: `fast`, `balanced` or `zone`; `here` for the zone you are in; without a word, list them |
 | `/qk stats` | Open your leveling stats |
 | `/qk dungeons` | Dungeons you have quests for, and what they are worth |
 | `/qk cleanup` | Find quests in your log that are not worth doing, and choose which to abandon |
 | `/qk group` | Who shares the route with you, and who plans it |
 | `/qk compact` | Switch between full and compact view |
 | `/qk lock` | Lock or unlock the window and the arrow |
+| `/qk setup` | Open the start window again |
 | `/qk options` | Open the options |
 | `/qk theme <name>` | Change how it looks; without a name, list the themes |
+| `/qk language <word>` | The language of the texts: `game` or `dansk`; without a word, list them |
 | `/qk zones` | Zones with quests you can take |
 | `/qk paths` | What the arrow has learned about paths |
 | `/qk report` | Show and save quests with missing data (see below) |
@@ -154,7 +179,7 @@ The game itself shows which quests can be taken on the map. QuestKompas reads th
 
 - QuestieDB's data for Forever's **new** zones and quests is not complete yet. Quests the game shows are included, but their objectives and turn-in place may be missing. Use **Hide**, `/qk why` and `/qk report`.
 - Quests that need a profession, reputation or a particular ability are not suggested yet.
-- The route is planned on the continent you are on. Boats and zeppelins are used for travel times and the next zone; timings marked unsure in the data are replaced by estimates.
+- Another continent only comes into the route with its two best zones, when they pay for the crossing. How long boats and zeppelins take is an estimate where the data is not sure of it.
 - Learned paths only help where you (or another character on the account) have walked before. Install Shortest Path Forever for walking routes everywhere.
 - Time estimates are rough until the addon has learned your speed and time per kill (a few minutes of play). The flight speed is an estimate until you have flown.
 - What the trainer can teach you is read from your spell book. If the game does not list skills to come there, the checklist can only remind you two levels after your last visit.

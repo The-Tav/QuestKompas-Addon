@@ -3,7 +3,6 @@
 -- UI/Themes/Classic.lua.
 
 local _, ns = ...
-local L = ns.L
 
 local BLACK = { 0, 0, 0 }
 
@@ -17,8 +16,8 @@ local function box(...)
 end
 
 ns.Theme.Register("pixel", {
-    name = L.THEME_PIXEL,
-    note = L.THEME_PIXEL_NOTE,
+    name = "THEME_PIXEL",
+    note = "THEME_PIXEL_NOTE",
     difficulty = true,
     Prepare = function(self)
         local token = ns.PlayerState.state.classToken
@@ -87,6 +86,12 @@ ns.Theme.Register("pixel", {
         checkbox = box({ solid = true, color = "background" },
             { solid = true, color = "lit", when = { hover = true, checkedHover = true } },
             { solid = true, color = "accent", inset = 3, when = { checked = true, checkedHover = true } }),
+        radio = {
+            { file = "Dot", color = BLACK },
+            { file = "Dot", color = "background", pixels = 1 },
+            { file = "Dot", color = "lit", pixels = 1, when = { hover = true, checkedHover = true } },
+            { file = "Dot", color = "accent", inset = 3, when = { checked = true, checkedHover = true } },
+        },
     },
     divider = { solid = true, color = BLACK, reach = 6 },
     flash = { solid = true, alpha = 0.5 },

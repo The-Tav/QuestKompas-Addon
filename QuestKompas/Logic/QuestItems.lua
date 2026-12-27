@@ -103,9 +103,11 @@ end
 
 -- Quests in the log ---------------------------------------------------------------------------------
 
---- "3/10 Linen Cloth" or "Linen Cloth: 3/10" as "linen cloth".
+--- "3/10 Linen Cloth" or "Linen Cloth: 3/10" as "linen cloth". The French put a space that does not break before
+--- the colon, the Chinese have a wide one.
 local function nameIn(text)
-    return (text or ""):gsub("%d+%s*/%s*%d+", ""):gsub("^[%s:]+", ""):gsub("[%s:]+$", ""):lower()
+    text = (text or ""):gsub("%d+%s*/%s*%d+", ""):gsub("\194\160", " "):gsub("\239\188\154", ":")
+    return (text:gsub("^[%s:]+", ""):gsub("[%s:]+$", ""):lower())
 end
 
 local function add(list, key, need)

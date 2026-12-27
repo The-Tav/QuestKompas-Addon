@@ -69,9 +69,10 @@ end
 --- The whole name or the start of it, as typed after /qk theme.
 ---@return string? key
 function Theme.Find(text)
-    text = text:lower()
+    text = ns.Util.Lower(text)
     for _, key in ipairs(order) do
-        if key == text or themes[key].name:lower():find(text, 1, true) == 1 or key:find(text, 1, true) == 1 then
+        local name = ns.Util.Lower(L[themes[key].name])
+        if key == text or name:find(text, 1, true) == 1 or key:find(text, 1, true) == 1 then
             return key
         end
     end
@@ -254,6 +255,7 @@ local ICONS = {
     target = { game = "Interface\\Icons\\Ability_Hunter_SniperShot", coords = { 0.08, 0.92, 0.08, 0.92 } },
     flightpath = minimap(4, 2),    -- the winged boot
     boat = at("Interface\\Minimap\\POIIcons", 256, 512, 18, 90, 180), -- the anchor
+    portal = { game = "Interface\\Icons\\Spell_Arcane_PortalStormWind", coords = { 0.08, 0.92, 0.08, 0.92 } },
     hearth = minimap(6, 2),        -- the Hearthstone
     dungeon = { game = "Interface\\Minimap\\Dungeon" },
     train = minimap(3, 2),
@@ -286,7 +288,10 @@ end
 ---@return string? icon
 function Theme.RideIcon(how)
     local mode = type(how) == "table" and (how.hearth and "hearth" or how.transport or "fly") or how
-    return mode and (mode == "hearth" and "hearth" or mode == "fly" and "flightpath" or "boat") or nil
+    if not mode then
+        return nil
+    end
+    return mode == "fly" and "flightpath" or (mode == "hearth" or mode == "portal") and mode or "boat"
 end
 
 -- Surfaces ------------------------------------------------------------------------------------------------
@@ -393,14 +398,39 @@ end
 
 -- Text ------------------------------------------------------------------------------------------------------
 
+-- The game's font objects have a font and a size of their own for each alphabet (Blizzard_Fonts_Shared), and in Chinese
+-- the small ones are up to half as big again: 15 where English has 10. Our lines and bars have no room for that, so
+-- there another object of the game stands in, one of 13. In Pixel's font the client for simplified Chinese has the
+-- letters of English only.
+local STAND_INS = {
+    zhCN = { SystemFont_Shadow_Small = "SystemFont_Shadow_Small2", Number12Font_o1 = "SystemFont_Outline_Small" },
+    zhTW = { SystemFont_Shadow_Small = "SystemFont_Med1", SystemFont_Shadow_Small2 = "SystemFont_Med1",
+        Number12Font_o1 = "SystemFont_Outline_Small" },
+}
+local standIns = STAND_INS[ns.locale] or {}
+
+--- The game's font object for a role in the theme.
+---@param font string a name in the theme's `fonts`
+local function fontObject(font)
+    local name = Theme.Part("fonts", font).object
+    return _G[standIns[name] or name] or _G[FALLBACK_FONT]
+end
+
+--- How tall the letters of a role are.
+---@param font string a name in the theme's `fonts`
+---@return number
+function Theme.TextHeight(font)
+    local _, height = fontObject(font):GetFont()
+    return height or 11
+end
+
 ---@param font string a name in the theme's `fonts`
 ---@param color string|table? "text" when left out
 function Theme.Text(parent, font, color, justify)
     local text = parent:CreateFontString(nil, "OVERLAY")
     Theme.Dress(function()
-        local look = Theme.Part("fonts", font)
-        text:SetFontObject(_G[look.object] or _G[FALLBACK_FONT])
-        local shadow = look.shadow
+        text:SetFontObject(fontObject(font))
+        local shadow = Theme.Part("fonts", font).shadow
         text:SetShadowColor(0, 0, 0, shadow and (shadow == true and 1 or shadow) or 0)
         text:SetShadowOffset(1, -1)
         Theme.SetTextColor(text, color or "text")
@@ -637,9 +667,10 @@ end
 
 --- A box to tick, like those of the game's own lists. It only shows how things are; the click belongs to
 --- the row it stands in.
-function Theme.CheckBox(parent)
+---@param part string? "checkbox" when left out, or "radio" where only one of several can be chosen
+function Theme.CheckBox(parent, part)
     local box = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    box.surface = Theme.Surface(box, "checkbox")
+    box.surface = Theme.Surface(box, part or "checkbox")
 
     ---@param checked boolean
     ---@param hovered boolean?
@@ -790,7 +821,8 @@ function Theme.Header(window, title, closeTitle, closeTooltip, onClose)
         window:SetClampRectInsets(0, 0, look.plate and look.plate.y or 0, 0) -- keeps the plate on the screen too
         if look.plate then
             Theme.SetArt(header.plate, look.plate)
-            header.plate:SetSize(look.plate.width, look.plate.height)
+            local needed = look.plate.room and header.title:GetStringWidth() / look.plate.room or 0
+            header.plate:SetSize(math.max(look.plate.width, needed), look.plate.height)
             header.plate:ClearAllPoints()
             header.plate:SetPoint("TOP", look.plate.x or 0, look.plate.y or 0)
         end
@@ -809,7 +841,8 @@ end
 --- A window of its own with our header and a field for its `content`. Drag the header to move it; Esc closes it.
 ---@param name string global frame name
 ---@param pointKey string account setting that remembers where it stands
-function Theme.Window(name, title, pointKey)
+---@param place table? { point, relativePoint, x, y } until the player moves it; the middle when left out
+function Theme.Window(name, title, pointKey, place)
     local window = CreateFrame("Frame", name, UIParent, "BackdropTemplate")
     window:SetFrameStrata("HIGH")
     window:SetClampedToScreen(true)
@@ -824,11 +857,8 @@ function Theme.Window(name, title, pointKey)
         window.content:SetPoint("BOTTOMRIGHT", -Theme.metrics.padding, Theme.metrics.bottom)
     end)
     local saved = ns.Settings.Get(pointKey)
-    if type(saved) == "table" and saved[1] then
-        window:SetPoint(saved[1], UIParent, saved[2], saved[3], saved[4])
-    else
-        window:SetPoint("CENTER")
-    end
+    place = type(saved) == "table" and saved[1] and saved or place or { "CENTER", "CENTER", 0, 0 }
+    window:SetPoint(place[1], UIParent, place[2], place[3], place[4])
 
     local header = Theme.Header(window, title, title, L.TOOLTIP_CLOSE_WINDOW, function() window:Hide() end)
     header:SetScript("OnDragStart", function() window:StartMoving() end)

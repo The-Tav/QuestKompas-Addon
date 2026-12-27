@@ -78,11 +78,12 @@ local function judge(questId, entry, seen)
         return { verdict = (leads or class) and "later" or "drop", reason = L.NEARBY_NOTHING, share = 0 }
     elseif goesSlow(quest) then
         return { verdict = "later", reason = L.VERDICT_SLOW, share = share }
-    elseif share < Verdict.DROP_SHARE and not class then
-        return { verdict = "drop", share = share, reason = L.VERDICT_POOR:format(
+    elseif ns.Style.IsPoor(questId) or share < Verdict.DROP_SHARE and not class and not ns.Style.IsByZone() then
+        -- Whoever finishes one zone after the other does the small ones when their zone comes up.
+        return { verdict = ns.Style.IsByZone() and "later" or "drop", share = share, reason = L.VERDICT_POOR:format(
             math.max(1, math.floor(seconds / 60 + 0.5)), Util.FormatNumber(quest.xp or 0)) }
     end
-    return { verdict = "later", reason = L.VERDICT_FIRST, share = share }
+    return { verdict = "later", reason = ns.Style.Reason(questId) or L.VERDICT_FIRST, share = share }
 end
 
 --- Goes through the log when a route has been planned.

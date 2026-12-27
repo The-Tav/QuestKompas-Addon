@@ -82,7 +82,12 @@ local function build(player)
             end
             add("walk", from, how.from)
             add(how.transport or "fly", how.from, how.to)
-            add("walk", how.to, point)
+            local onward = how.onward
+            if onward then
+                add("walk", how.to, onward.from)
+                add(onward.transport, onward.from, onward.to)
+            end
+            add("walk", ns.Travel.Ashore(how), point)
         elseif from and ns.Travel.SameLand(from, point) then
             add("walk", from, point)
         end
@@ -99,9 +104,10 @@ function Trail.Update(view)
     local keys = {}
     for index, entry in ipairs(list) do
         local how = entry.flight
-        keys[index] = ("%s@%d,%d%s%s"):format(entry.action.key, entry.point.wx, entry.point.wy,
+        keys[index] = ("%s@%d,%d%s%s%s"):format(entry.action.key, entry.point.wx, entry.point.wy,
             how and (how.hearth and "h" or how.from and how.from.name .. ">" .. how.to.name) or "",
-            how and how.before and how.before.from.name or "")
+            how and how.before and how.before.from.name or "",
+            how and how.onward and how.onward.to.name or "")
     end
     entries = list
     local newSignature = table.concat(keys, "|")

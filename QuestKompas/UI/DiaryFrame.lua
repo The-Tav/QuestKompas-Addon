@@ -1,6 +1,6 @@
--- The leveling stats (/qk stats): plain lines for the pace now and how the plan holds, and a bar per
--- level for the time it took, like the bars of the game's skill window. Reads everything from
--- Logic/Diary.lua.
+-- The leveling stats (/qk stats): plain lines for the pace now, what was measured of the player's own fights and
+-- ways next to what the route began with, and a bar per level for the time it took, like the bars of the game's
+-- skill window. Reads everything from Logic/Diary.lua, Logic/Timing.lua and Logic/Fights.lua.
 
 local _, ns = ...
 local DiaryFrame = ns.NewModule("DiaryFrame")
@@ -29,7 +29,7 @@ function DiaryFrame.CountsText(record)
     if record.deaths > 0 then
         parts[#parts + 1] = count(record.deaths, L.DIARY_DEATH, L.DIARY_DEATHS)
     end
-    return table.concat(parts, ", ")
+    return table.concat(parts, L.COMMA)
 end
 
 --- "1 h 3 min (6,190 XP/h)"
@@ -97,11 +97,20 @@ end
 
 local function create()
     frame = Theme.Window("QuestKompasDiaryFrame", L.DIARY_TITLE, "diaryPoint")
+    frame.order = {}
     local content = frame.content
-    frame.lines = { pace = createLine(), next = createLine(), session = createLine(), route = createLine() }
-    frame.order = { frame.lines.pace, frame.lines.next, frame.lines.session, frame.lines.route }
-    frame.divider = Theme.Divider(content)
-    frame.label = Theme.Label(content, L.DIARY_LEVELS)
+    frame.lines = {}
+    for index, names in ipairs({ { "pace", "next", "session" }, { "route", "fight", "deaths", "ways" } }) do
+        frame.order[index] = {}
+        for place, name in ipairs(names) do
+            frame.lines[name] = createLine()
+            frame.order[index][place] = frame.lines[name]
+        end
+    end
+    frame.headings = {}
+    for index, text in ipairs({ L.DIARY_MEASURED, L.DIARY_LEVELS }) do
+        frame.headings[index] = { divider = Theme.Divider(content), label = Theme.Label(content, text) }
+    end
     frame.rows = {}
     for index = 1, ROWS do
         frame.rows[index] = createRow()
@@ -116,16 +125,19 @@ local function create()
         end
         local barHeight = metrics.rowHeight - 3
         frame:SetWidth(WIDTH + 2 * (metrics.padding + metrics.inset))
-        for _, line in ipairs(frame.order) do
-            line:SetSize(WIDTH, metrics.rowHeight - 1)
-            put(line, metrics.rowHeight - 1)
+        for index, lines in ipairs(frame.order) do
+            for _, line in ipairs(lines) do
+                line:SetSize(WIDTH, metrics.rowHeight - 1)
+                put(line, metrics.rowHeight - 1)
+            end
+            local divider, label = frame.headings[index].divider, frame.headings[index].label
+            divider:SetWidth(WIDTH + 2 * divider.reach)
+            divider:ClearAllPoints()
+            divider:SetPoint("LEFT", content, "TOPLEFT", metrics.inset - divider.reach, -(y + metrics.gap))
+            y = y + 2 * metrics.gap
+            label:SetWidth(WIDTH)
+            put(label, metrics.labelHeight + metrics.labelGap)
         end
-        frame.divider:SetWidth(WIDTH + 2 * frame.divider.reach)
-        frame.divider:ClearAllPoints()
-        frame.divider:SetPoint("LEFT", content, "TOPLEFT", metrics.inset - frame.divider.reach, -(y + metrics.gap))
-        y = y + 2 * metrics.gap
-        frame.label:SetWidth(WIDTH)
-        put(frame.label, metrics.labelHeight + metrics.labelGap)
         frame.rowsTop = y
         for _, row in ipairs(frame.rows) do
             row:SetSize(WIDTH, metrics.rowHeight)
@@ -162,13 +174,39 @@ local function renderLines()
         lines.next:Fill(L.DIARY_NEXT:format(state.level + 1), left and Diary.Duration(left) or L.DIARY_UNKNOWN)
     end
     lines.session:Fill(L.DIARY_SESSION, session and Diary.Duration(session.seconds) or L.DIARY_UNKNOWN)
-    local share, route = Diary.RouteShare(), Diary.Route()
-    if share then
-        lines.route:Fill(L.DIARY_ROUTE, ("%.0f%%"):format(share * 100),
-            L.DIARY_ROUTE_TT:format(Diary.Duration(route.seconds)))
+end
+
+--- What was measured, next to what the route reckoned with.
+local function renderMeasured()
+    local lines, Timing, Fights = frame.lines, ns.Timing, ns.Fights
+    local time, fights = Timing.Report(), Fights.Report()
+    if time then
+        lines.route:Fill(L.DIARY_ROUTE,
+            L.DIARY_OF_PLAN:format(Util.FormatNumber(time.real), Util.FormatNumber(time.planned)),
+            L.DIARY_ROUTE_TT:format(Diary.Duration(time.due), Diary.Duration(time.took)))
     else
-        lines.route:Fill(L.DIARY_ROUTE, L.DIARY_UNKNOWN, L.DIARY_ROUTE_WAIT:format(Diary.MIN_ROUTE_SECONDS / 60,
-            math.floor((route and route.seconds or 0) / 60)))
+        lines.route:Fill(L.DIARY_ROUTE, L.DIARY_UNKNOWN, L.DIARY_ROUTE_WAIT:format(Timing.REPORT_SECONDS / 60,
+            math.floor(Timing.Measured() / 60)))
+    end
+    local fight = fights.party and L.DIARY_FIGHT_PARTY or L.DIARY_FIGHT
+    if Fights.IsMeasured() then
+        lines.fight:Fill(fight, L.DIARY_FIGHT_SECONDS:format(fights.seconds + 0.5, Fights.USUAL_SECONDS),
+            L.DIARY_FIGHT_TT:format(fights.timed, Fights.USUAL_SECONDS))
+    else
+        lines.fight:Fill(fight, L.DIARY_UNKNOWN, L.DIARY_FIGHT_WAIT:format(Fights.USUAL_SECONDS, fights.timed,
+            Fights.MIN_KILLS))
+    end
+    lines.deaths:Fill(L.DIARY_DEATHS_LINE, L.DIARY_DEATHS_IN:format(fights.died, fights.kills),
+        L.DIARY_DEATHS_TT:format(1 / fights.deathChance + 0.5, 1 / fights.usualChance + 0.5,
+            Diary.Duration(fights.deathSeconds)))
+    if Timing.Walks() < Timing.WALK_TRUST then
+        lines.ways:Fill(L.DIARY_WAYS, L.DIARY_UNKNOWN, L.DIARY_WAYS_WAIT:format(Timing.WALK_TRUST / 60,
+            math.floor(Timing.Walks() / 60)))
+    else
+        local longer = math.floor((Timing.Walking() - 1) * 100 + 0.5)
+        lines.ways:Fill(L.DIARY_WAYS, longer == 0 and L.DIARY_WAYS_SAME
+            or (longer > 0 and L.DIARY_WAYS_LONGER or L.DIARY_WAYS_SHORTER):format(math.abs(longer)),
+            L.DIARY_WAYS_TT:format(ns.Route.WORK_SECONDS.pickup + 0.5))
     end
 end
 
@@ -199,6 +237,7 @@ end
 function DiaryFrame.Refresh()
     if frame and frame:IsShown() then
         renderLines()
+        renderMeasured()
         renderLevels()
     end
 end

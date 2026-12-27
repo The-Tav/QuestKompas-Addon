@@ -4,6 +4,7 @@
 --   * numeric fields read 0, never nil, for a quest that exists
 --   * empty tables read nil, except startedBy, finishedBy and objectives, which read {}
 --   * every table read is a fresh copy we own
+--   * names and texts are in the player's language; GetRaw has them in English, not cached
 
 local _, ns = ...
 local Database = ns.NewModule("Database")
@@ -19,6 +20,7 @@ local QUEST_FIELDS = {
 
 local questCache = {}
 local nameCache = { Npc = {}, Object = {}, Item = {} }
+local englishCache = { Npc = {}, Object = {}, Item = {} }
 local xpTable
 local dropLists        -- { usual, looted, corrections }: QuestieDB's drop chances
 local dropCache = {}   -- [itemId] = { [npcId] = chance }
@@ -35,8 +37,9 @@ end
 --- Drops everything cached from QuestieDB, for example after another addon published corrections.
 function Database.InvalidateCache()
     wipe(questCache)
-    for _, cache in pairs(nameCache) do
+    for entity, cache in pairs(nameCache) do
         wipe(cache)
+        wipe(englishCache[entity])
     end
     xpTable, dropLists = nil, nil
     wipe(dropCache)
@@ -126,6 +129,43 @@ function Database.QuestLinks(questId)
     add(waitsFor, values[4])
     add(waitsFor, values[5])
     return opens, waitsFor
+end
+
+--- What QuestieDB says in English, whatever the player's language is. Nothing when it has no English for it, also when
+--- it has the player's language: the route is the same for everybody.
+local function inEnglish(entity, id, key)
+    local accessor = lib()[entity]
+    if ns.translated and accessor.GetRaw then
+        return accessor.GetRaw(id, key)
+    end
+    return accessor[key](id)
+end
+
+--- The quest's own words, in one line and in English: how many of something it asks for and whether it is an
+--- escort is read from them, see ns.Asks.
+---@param record table from Database.Quest
+---@return string
+function Database.EnglishText(record)
+    if not record.englishText then
+        local lines = record.objectivesText
+        if ns.translated then
+            lines = inEnglish("Quest", record.id, "objectivesText")
+        end
+        record.englishText = table.concat(lines or {}, " ")
+    end
+    return record.englishText
+end
+
+--- The name of something in English, to look for it in the quest's own words.
+---@param entity string "Npc" | "Object" | "Item"
+---@return string?
+function Database.EnglishName(entity, id)
+    local name = englishCache[entity][id]
+    if name == nil then
+        name = inEnglish(entity, id, "name") or false
+        englishCache[entity][id] = name
+    end
+    return name or nil
 end
 
 local function cachedName(entity, id)
@@ -474,6 +514,34 @@ function Database.QuestItems(questId)
     end
     local startedBy = quest.startedBy and quest.startedBy(questId)
     return wanted, quest.requiredSourceItems and quest.requiredSourceItems(questId) or nil, startedBy and startedBy[3]
+end
+
+--- Which quests give certain items. Goes through every item once, so call it from a coroutine and pass `yield`.
+---@param wanted fun(itemId: number): boolean asked first: QuestieDB keeps every item it has read in memory
+---@param yield fun()?
+---@return table<number, number[]> itemIds [questId] = the wanted items among its rewards
+function Database.RewardsOf(wanted, yield)
+    local item, found = lib().Item, {}
+    if not (item.GetAllIds and item.questRewards) then
+        return found
+    end
+    for _, itemId in ipairs(item.GetAllIds()) do
+        if yield then
+            yield()
+        end
+        for _, questId in ipairs(wanted(itemId) and item.questRewards(itemId) or {}) do
+            found[questId] = found[questId] or {}
+            table.insert(found[questId], itemId)
+        end
+    end
+    return found
+end
+
+--- The level it takes to use an item.
+---@return number 0 when there is none
+function Database.ItemRequiredLevel(itemId)
+    local level = lib().Item.requiredLevel
+    return level and level(itemId) or 0
 end
 
 --- What the quest giver hands over with the quest: a letter, a tool, a vessel to fill.
