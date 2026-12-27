@@ -21,6 +21,7 @@ handlers.ADDON_LOADED = function(loadedName)
     end
     ns.Settings.Initialize()
     ns.Learning.Initialize(ns.Settings.Get("stats"))
+    ns.People.Initialize(ns.Settings.Get("people"))
     ns.Paths.Initialize(ns.Settings.Get("paths"))
     ns.Hearth.Initialize(ns.Settings.CharacterTable("hearth"))
     ns.Diary.Initialize(ns.Settings.CharacterTable("diary"))
@@ -28,6 +29,9 @@ handlers.ADDON_LOADED = function(loadedName)
     ns.Waypoint.Initialize(ns.Settings.CharacterTable("waypoint"))
     ns.Dungeons.Initialize(ns.Settings.Get("dungeonRuns"), ns.Settings.CharacterTable("dungeon"))
     ns.FlightPoints.Initialize(ns.Settings.CharacterTable("flights"))
+    ns.Refused.Initialize(ns.Settings.CharacterTable("refused"))
+    ns.Headway.Initialize(ns.Settings.CharacterTable("headway"))
+    ns.Cleanup.Initialize(ns.Settings.CharacterTable("cleanup"))
     ns.Options.Register()
 end
 
@@ -36,6 +40,7 @@ local function redress()
     ns.Theme.Apply(ns.Settings.Get("theme"))
     ns.MainFrame.ApplySettings()
     ns.DiaryFrame.Refresh()
+    ns.CleanupFrame.Refresh()
     ns.MapRoute.Redraw()
 end
 
@@ -58,6 +63,8 @@ local function onSettingChanged(key, value)
     elseif key == "shown" or key == "hideInInstance" or key == "fadeInCombat" then
         ns.MainFrame.UpdateVisibility()
         ns.Arrow.UpdateVisibility()
+    elseif key == "itemButton" or key == "targetButton" then
+        ns.StepButtons.Refresh()
     elseif key == "showArrow" or key == "arrowScale" then
         ns.Arrow.ApplySettings()
     elseif key == "mapPins" or key == "mapRoute" then
@@ -84,6 +91,8 @@ local function onSettingChanged(key, value)
         Planner.Tick()
     elseif key == "compact" or key == "alternatives" or key == "locked" or key == "showPace" then
         ns.MainFrame.Refresh()
+    elseif key == "rewardMarks" then
+        ns.RewardMarks.Refresh()
     elseif key == "questItems" then
         ns.BagMarks.Refresh()
     end
@@ -100,6 +109,7 @@ local function everySecond()
     if state.level < state.maxLevel then
         ns.Diary.Tick(GetTime(), time(), isAway())
     end
+    ns.Dungeons.Tick(time())
     ns.Updates.Tick(GetTime())
 end
 
@@ -116,6 +126,7 @@ local function sampleXp()
     ns.Dungeons.Earned(gained)
     if ns.Learning.KillFactorOf(gained, state.level, GetTime(), restFactor) then
         ns.Diary.Kill()
+        ns.Headway.Earned(gained)
     end
 end
 
@@ -132,6 +143,7 @@ handlers.PLAYER_LOGIN = function()
     ns.Theme.Apply(ns.Settings.Get("theme"))
     ns.MainFrame.Create()
     ns.Arrow.Create()
+    ns.StepButtons.Create()
     ns.MapRoute.Initialize()
     ns.MinimapRoute.Create()
     ns.Settings.OnChange(onSettingChanged)
@@ -141,6 +153,8 @@ handlers.PLAYER_LOGIN = function()
         ns.Waypoint.Tidy(view.ranked, GetTime())
         ns.Waypoint.Update(view.ranked[1])
         ns.Arrow.SetTarget(view.ranked[1])
+        ns.CleanupFrame.Refresh()
+        ns.QuestDialog.Reconsider()
     end)
     if ns.LibQuestieDB.RegisterCorrectionsChangedCallback then
         ns.LibQuestieDB.RegisterCorrectionsChangedCallback(addonName, function(changed)
@@ -149,11 +163,14 @@ handlers.PLAYER_LOGIN = function()
                 C_Timer.After(0, function()
                     ns.Database.InvalidateCache()
                     ns.Locations.InvalidateCache()
+                    ns.People.InvalidateCache()
                     ns.Candidates.InvalidateCache()
                     ns.Area.Reset()
+                    ns.StepHelp.Reset()
                     ns.Farming.InvalidateCache()
                     ns.Dungeons.InvalidateCache()
                     ns.QuestItems.Scan()
+                    ns.Chains.InvalidateCache()
                     Planner.MarkAllDirty()
                 end)
             end
@@ -167,6 +184,7 @@ handlers.PLAYER_LOGIN = function()
     end
     ns.Services.Scan(state.faction, state.classToken, state.completed)
     ns.BagMarks.Initialize()
+    ns.RewardMarks.Initialize()
     ns.QuestItems.Scan()
     ns.Group.Roster()
     Planner.MarkAllDirty()
@@ -190,7 +208,7 @@ end
 
 handlers.QUEST_LOG_UPDATE = function()
     local changed = ns.PlayerState.RefreshQuestLog()
-    ns.Learning.SampleQuestLog(ns.PlayerState.state.active, GetTime())
+    ns.Learning.SampleQuestLog(ns.PlayerState.state.active, GetTime(), ns.Candidates.KindOf)
     ns.Group.LogChanged()
     ns.QuestItems.LogChanged()
     Planner.MarkQuestLogDirty()
@@ -211,7 +229,8 @@ local function heardOffers(changed)
     end
 end
 
-handlers.QUEST_ACCEPTED = function()
+handlers.QUEST_ACCEPTED = function(questId)
+    ns.Cleanup.Accepted(questId)
     ns.PlayerState.RefreshQuestLog()
     ns.QuestItems.MarkDirty()
     ns.Group.LogChanged()
@@ -231,10 +250,11 @@ handlers.QUEST_TURNED_IN = function(questId, xpReward)
     Planner.MarkAllDirty()
 end
 
-handlers.QUEST_REMOVED = function()
+handlers.QUEST_REMOVED = function(questId)
     ns.PlayerState.RefreshQuestLog()
     ns.QuestItems.MarkDirty()
     ns.Group.LogChanged()
+    ns.Abandon.Removed(questId)
     Planner.MarkAllDirty()
 end
 
@@ -244,6 +264,7 @@ handlers.PLAYER_LEVEL_UP = function(newLevel)
     if newLevel then
         ns.PlayerState.state.level = newLevel -- UnitLevel can lag one event behind
     end
+    ns.Cleanup.LevelChanged(ns.PlayerState.state.level)
     ns.Town.MarkDirty()
     ns.QuestItems.MarkDirty()
     requestOffers()
@@ -266,7 +287,16 @@ for _, event in ipairs({ "BAG_UPDATE_DELAYED", "UPDATE_INVENTORY_DURABILITY", "S
     end
 end
 
+--- Talking to somebody: that is where they are.
+local function met()
+    if ns.People.Met() then
+        ns.Candidates.InvalidateCache()
+        Planner.MarkAllDirty()
+    end
+end
+
 handlers.TRAINER_SHOW = function()
+    met()
     ns.Town.TrainerOpened()
 end
 
@@ -277,21 +307,47 @@ end
 -- Talking to someone: a list with quests in it, or one quest. What they offer is noted before
 -- anything is done with it, for a quest may be taken right away.
 handlers.GOSSIP_SHOW = function()
+    met()
     heardOffers(ns.Offers.HearGossip())
+    ns.Refused.Gossip()
     ns.QuestDialog.Gossip()
 end
 handlers.QUEST_GREETING = function()
+    met()
     heardOffers(ns.Offers.HearGreeting())
+    ns.Refused.Greeting()
     ns.QuestDialog.Greeting()
 end
 handlers.QUEST_DETAIL = function(startItemId)
+    met()
     heardOffers(ns.Offers.HearQuest(startItemId))
+    ns.Refused.Quest(true)
     ns.QuestDialog.Offered(startItemId)
 end
-handlers.QUEST_PROGRESS = function() ns.QuestDialog.Progress() end
-handlers.QUEST_COMPLETE = function() ns.QuestDialog.Rewards() end
+handlers.QUEST_PROGRESS = function()
+    met()
+    ns.Refused.Quest()
+    ns.QuestDialog.Progress()
+end
+handlers.QUEST_COMPLETE = function()
+    met()
+    ns.Refused.Quest()
+    ns.QuestDialog.Rewards()
+end
+handlers.GOSSIP_CLOSED = function()
+    ns.Refused.Closed()
+    ns.QuestDialog.Closed("list")
+end
+handlers.QUEST_FINISHED = function()
+    ns.Refused.Closed()
+    ns.QuestDialog.Closed("quest")
+end
 
-handlers.MERCHANT_SHOW = function() ns.Merchant.Opened() end
+handlers.MERCHANT_SHOW = function()
+    met()
+    ns.Services.MerchantOpened(ns.PlayerState.state.faction)
+    ns.Merchant.Opened()
+end
 handlers.MERCHANT_UPDATE = function() ns.Merchant.Updated() end
 handlers.MERCHANT_CLOSED = function() ns.Merchant.Closed() end
 
@@ -357,14 +413,17 @@ local function readFlightMap()
 end
 
 handlers.TAXIMAP_OPENED = function()
+    met()
     flightMapOpen = true
     readFlightMap()
+    ns.FlightHelp.Open()
 end
 
 handlers.TAXI_NODE_STATUS_CHANGED = readFlightMap
 
 handlers.TAXIMAP_CLOSED = function()
     flightMapOpen = false
+    ns.FlightHelp.Close()
     ns.FlightPoints.Invalidate() -- Shortest Path Forever read the map too
     Planner.MarkRouteDirty()
 end

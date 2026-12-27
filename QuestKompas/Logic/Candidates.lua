@@ -4,7 +4,7 @@
 local _, ns = ...
 local Candidates = ns.NewModule("Candidates")
 
-local Util = ns.Util
+local L, Util = ns.L, ns.Util
 
 local KIND_TURNIN, KIND_OBJECTIVE, KIND_PICKUP = "turnin", "objective", "pickup"
 Candidates.KIND_TURNIN, Candidates.KIND_OBJECTIVE, Candidates.KIND_PICKUP = KIND_TURNIN, KIND_OBJECTIVE, KIND_PICKUP
@@ -13,8 +13,8 @@ local function firstGiverName(givers)
     if not givers then
         return nil
     end
-    local npcIds, objectIds = givers[1], givers[2]
-    if npcIds and npcIds[1] then
+    local npcIds, objectIds = ns.Locations.OwnGivers(givers), givers[2]
+    if npcIds[1] then
         return ns.Database.NpcName(npcIds[1])
     end
     if objectIds and objectIds[1] then
@@ -24,6 +24,10 @@ end
 
 local function questXp(record, playerLevel)
     local xpLevel, xpValue = ns.Database.QuestXP(record.id)
+    if (xpValue or 0) <= 0 and ns.Database.KnowsQuestXP() and not ns.Unseen.quests[record.id]
+        and not ns.Dungeons.Of(record) then
+        return 0 -- players have met it, and nobody got anything for it; of dungeon quests few have been handed in yet
+    end
     return ns.Xp.ForQuest(record, playerLevel, xpLevel, xpValue)
 end
 
@@ -36,16 +40,31 @@ local eliteCache = {} -- [questId] = level of its toughest elite objective, or f
 
 local databaseObjectives
 
---- Level of the toughest creature that must be killed for the quest and only comes as an elite.
+local FIGHT = { "defeat", "defend", "slay", "kill", "destroy", "assault", "fight" }
+
+--- Whether the quest's own words speak of a fight. With a friendly NPC that is what tells a duel from a talk.
+local function speaksOfFight(record)
+    local text = table.concat(record.objectivesText or {}, " "):lower()
+    for _, word in ipairs(FIGHT) do
+        if text:find("%f[%a]" .. word) then -- not the "skills" to practise with a new pet
+            return true
+        end
+    end
+    return false
+end
+
+--- Level of the toughest creature that must be killed for the quest and only comes as an elite. Many whom a
+--- quest only wants the player to listen to are elites too, such as Tirion Fordring.
 ---@return number? level nil when there is none
 local function eliteLevel(record)
     local level = eliteCache[record.id]
     if level == nil then
         level = false
+        local faction, peaceful = ns.PlayerState.state.faction, not speaksOfFight(record)
         for _, entry in ipairs(databaseObjectives(record)) do
             local elite, ordinary = nil, false
             for _, npcId in ipairs(entry.npcIds and entry.npcIds() or {}) do
-                if ns.Database.NpcIsElite(npcId) then
+                if ns.Database.NpcIsElite(npcId) and not (peaceful and ns.Database.IsFriend(npcId, faction)) then
                     elite = math.min(elite or math.huge, ns.Database.NpcLevel(npcId) or math.huge)
                 else
                     ordinary = true
@@ -96,61 +115,115 @@ local function questValue(questId, xp, level, plain)
     return xp
 end
 
-local function itemDroppers(itemId)
-    return (ns.Database.ItemSources(itemId))
+local dropperCache = {} -- [itemId] = npcIds, or false
+
+--- Whether an item is bought, or handed over by one of the player's own side.
+local function isGiven(itemId, droppers)
+    local place = ns.Database.ItemVendors(itemId) and ns.Locations.ForItem(itemId)[1]
+    return place and place.sold
+        or droppers[1] ~= nil and ns.Database.IsOwnSide(droppers[1], ns.PlayerState.state.faction)
 end
 
---- Flattens a quest's database objectives into named entries that know their points, and the
---- creatures to kill for them (npcIds, nil when there is nothing to kill). points() is a sample where
---- there are very many, points(true) all of them.
+--- The creatures to kill for an item, nil when nobody has to be killed. When the item also lies about in the world,
+--- elites and creatures that are only in dungeons are no reason to call it a fight: Well Stones lie by every well in
+--- Mulgore, and one boss in Maraudon has them too.
+local function itemDroppers(itemId)
+    local npcIds = dropperCache[itemId]
+    if npcIds == nil then
+        local droppers, objectIds = ns.Database.ItemSources(itemId)
+        local liesAbout = false
+        for _, objectId in ipairs(droppers and objectIds or {}) do
+            liesAbout = liesAbout or #ns.Locations.ForObject(objectId) > 0
+        end
+        npcIds = droppers and not isGiven(itemId, droppers) and droppers or false
+        if npcIds and liesAbout then
+            npcIds = {}
+            for _, npcId in ipairs(droppers) do
+                if not ns.Database.NpcIsElite(npcId) and #ns.Locations.ForNpc(npcId) > 0 then
+                    npcIds[#npcIds + 1] = npcId
+                end
+            end
+            npcIds = #npcIds > 0 and npcIds
+        end
+        dropperCache[itemId] = npcIds
+    end
+    return npcIds or nil
+end
+
+--- How QuestieDB marks a creature that is not there to be killed (its ICON_TYPEs): something happens at it, it is a
+--- thing, it is talked to, or something is used on it. That goes for three in ten of the creatures that quests name.
+local HAPPENS, THING, TALK, USE = 3, 4, 5, 17
+local HARMLESS = { [HAPPENS] = true, [THING] = true, [TALK] = true, [USE] = true }
+
+--- Flattens a quest's database objectives into named entries that know their points, how many the quest asks
+--- for when its text says so (asks), and the creatures to kill for them (npcIds, nil when there is nothing
+--- to kill; when it is something they carry, drops() has the chances that are known). points() is a sample
+--- where there are very many, points(true) all of them. `visit` is what is done by being there, and what kind of
+--- stop that is (Route.WORK_SECONDS).
 --- Groups: [1] creatures, [2] objects, [3] items, [5] kill credit (see QuestieDB General.t.lua).
 function databaseObjectives(record)
     local entries = {}
     local objectives = record.objectives or {}
+    -- Reading the text takes a moment and it is the same every time.
+    record.asked = record.asked or {}
+    local function asks(name)
+        if name and record.asked[name] == nil then
+            record.asked[name] = ns.Asks.Count(table.concat(record.objectivesText or {}, " "), name) or false
+        end
+        return name and record.asked[name] or nil
+    end
+
+    ---@param mark number? see HARMLESS
+    local function addCreatures(npcIds, name, mark, points)
+        local count = asks(name)
+        -- Some are used something on after a fight: "kill his soulless body, and then use the Voodoo Charm".
+        local harmless = HARMLESS[mark] and not (mark == USE and speaksOfFight(record))
+        entries[#entries + 1] = {
+            name = name, asks = count, points = points,
+            npcIds = not harmless and function() return npcIds end or nil,
+            visit = harmless and (count or 1) == 1 and (mark == TALK and "talk" or mark == HAPPENS and "visit") or nil,
+        }
+    end
 
     for _, row in ipairs(objectives[1] or {}) do
         local npcId = row[1]
-        entries[#entries + 1] = {
-            name = row[2] or ns.Database.NpcName(npcId),
-            points = function(all) return ns.Locations.ForNpc(npcId, all) end,
-            npcIds = function() return { npcId } end,
-        }
+        addCreatures({ npcId }, row[2] or ns.Database.NpcName(npcId), row[3],
+            function(all) return ns.Locations.ForNpc(npcId, all) end)
     end
     for _, row in ipairs(objectives[2] or {}) do
         local objectId = row[1]
+        local name = row[2] or ns.Database.ObjectName(objectId)
         entries[#entries + 1] = {
-            name = row[2] or ns.Database.ObjectName(objectId),
+            name = name, asks = asks(name),
             points = function(all) return ns.Locations.ForObject(objectId, all) end,
         }
     end
     for _, row in ipairs(objectives[3] or {}) do
-        local itemId = row[1]
+        local itemId, harmless = row[1], HARMLESS[row[3]]
+        local name = row[2] or ns.Database.ItemName(itemId)
         entries[#entries + 1] = {
-            name = row[2] or ns.Database.ItemName(itemId),
+            name = name, asks = asks(name), visit = row[3] == TALK and "talk" or nil,
             points = function(all) return ns.Locations.ForItem(itemId, all) end,
-            npcIds = function() return itemDroppers(itemId) end,
+            npcIds = not harmless and function() return itemDroppers(itemId) end or nil,
+            drops = function() return ns.Database.DropChances(itemId) end,
         }
     end
     for _, row in ipairs(objectives[5] or {}) do
-        local npcIds, rootNpcId = row[1] or {}, row[2]
-        entries[#entries + 1] = {
-            name = row[3] or ns.Database.NpcName(rootNpcId),
-            points = function(all)
-                local points = {}
-                for _, npcId in ipairs(npcIds) do
-                    for _, point in ipairs(ns.Locations.ForNpc(npcId, all)) do
-                        points[#points + 1] = point
-                    end
+        local npcIds = row[1] or {}
+        addCreatures(npcIds, row[3] or ns.Database.NpcName(row[2]), row[4], function(all)
+            local points = {}
+            for _, npcId in ipairs(npcIds) do
+                for _, point in ipairs(ns.Locations.ForNpc(npcId, all)) do
+                    points[#points + 1] = point
                 end
-                return points
-            end,
-            npcIds = function() return npcIds end,
-        }
+            end
+            return points
+        end)
     end
     local trigger = record.triggerEnd
     if trigger and trigger[2] then
         entries[#entries + 1] = {
-            name = trigger[1],
+            name = trigger[1], event = true, visit = "visit",
             points = function(all) return ns.Locations.ForSpawnList(trigger[2], trigger[1], all) end,
         }
     end
@@ -213,14 +286,45 @@ function Candidates.MatchObjectives(logObjectives, entries)
     return result
 end
 
+--- The places of these entries together. When they are a sample, `total` says how many there are.
 local function collectPoints(entries, all)
-    local points = {}
+    local points, total = {}, 0
     for _, entry in ipairs(entries) do
-        for _, point in ipairs(entry.points(all)) do
+        local own = entry.points(all)
+        for _, point in ipairs(own) do
             points[#points + 1] = point
         end
+        total = total + (own.total or #own)
     end
+    points.total = total
     return points
+end
+
+--- What kind of work an objective in the log is, for ns.Learning.
+---@return string? kind "kill" | "drop" (creatures carry it, who knows how often) | "thing" (to pick up or use);
+---  nil when nobody knows
+function Candidates.KindOf(questId, entry, index)
+    local kind = entry.objectives[index].type
+    if kind == "object" then
+        return "thing"
+    end
+    local record = ns.Database.Quest(questId)
+    for _, match in ipairs(record and Candidates.MatchObjectives(entry.objectives, databaseObjectives(record)) or {}) do
+        local first = match.index == index and match.entries[1]
+        local place = first and first.points()[1]
+        if place and place.sold then
+            return nil
+        elseif first then
+            local npcIds = first.npcIds and first.npcIds()
+            if first.visit then
+                return nil
+            elseif not npcIds or #npcIds == 0 then
+                return "thing"
+            end
+            return first.drops and not next(first.drops()) and "drop" or "kill"
+        end
+    end
+    return kind == "monster" and "kill" or nil
 end
 
 --- XP for a quest in the log: what the game says it pays, else the estimate from QuestieDB.
@@ -266,6 +370,27 @@ function Candidates.Spots(questId, index, playerState)
         end
     end
     return {}
+end
+
+--- The creatures and people one objective is about, wherever they are.
+---@param index number the objective's
+---@return number[] npcIds none when it is about something else, or QuestieDB does not know
+function Candidates.Creatures(questId, index, playerState)
+    local record, entry = ns.Database.Quest(questId), playerState.active[questId]
+    local entries = record and databaseObjectives(record) or {}
+    local about = { entries[index] }
+    for _, match in ipairs(entry and Candidates.MatchObjectives(entry.objectives, entries) or {}) do
+        if match.index == index then
+            about = match.entries
+        end
+    end
+    local npcIds = {}
+    for _, objective in ipairs(about) do
+        for _, npcId in ipairs(objective.npcIds and objective.npcIds() or {}) do
+            npcIds[#npcIds + 1] = npcId
+        end
+    end
+    return npcIds
 end
 
 --- Where to hand in a quest from the log.
@@ -435,22 +560,27 @@ end
 
 local clusterCache = {} -- [cacheKey .. ":" .. continent] = clusters
 local creatureCache = {} -- [cacheKey] = average creature level, false when nothing is killed
+local preyCache = {}     -- [cacheKey] = { [npcId] = true }: what is killed
 
 function Candidates.InvalidateCache()
     wipe(clusterCache)
     wipe(creatureCache)
+    wipe(preyCache)
     wipe(eliteCache)
+    wipe(dropperCache)
+    ns.Effort.InvalidateCache()
 end
 
 --- The level of what has to be killed for an objective, on average.
 ---@return number|false level 0 when unknown, false when there is nothing to kill
+---@return table<number, boolean> prey [npcId] = true
 local function creatureLevelOf(cacheKey, entries)
     local creatureLevel = creatureCache[cacheKey]
     if creatureLevel == nil then
-        local sum, count, any = 0, 0, false
+        local sum, count, any, prey = 0, 0, false, {}
         for _, entry in ipairs(entries) do
             for _, npcId in ipairs(entry.npcIds and entry.npcIds() or {}) do
-                any = true
+                any, prey[npcId] = true, true
                 local npcLevel = ns.Database.NpcLevel(npcId)
                 if npcLevel then
                     sum, count = sum + npcLevel, count + 1
@@ -458,9 +588,9 @@ local function creatureLevelOf(cacheKey, entries)
             end
         end
         creatureLevel = any and (count > 0 and sum / count or 0)
-        creatureCache[cacheKey] = creatureLevel
+        creatureCache[cacheKey], preyCache[cacheKey] = creatureLevel, prey
     end
-    return creatureLevel
+    return creatureLevel, preyCache[cacheKey]
 end
 
 local function clustersOf(cacheKey, points, continent)
@@ -487,9 +617,12 @@ local function npcStop(kind, record, givers, title, xp, player)
     }
 end
 
+-- Objectives whose numbers are not so many things to do: percent, copper and standing.
+local NOT_COUNTED = { progressbar = true, money = true, reputation = true }
+
 --- A stop for one objective.
 ---@param questId number
----@param step table { index, text, entries, points, pinned?, group? }
+---@param step table { index, text, entries, points, pinned?, group?, asks? } see databaseObjectives
 ---@param logObjective table? QuestObjectiveInfo when the quest is in the log
 local function objectiveStop(questId, step, title, level, player, anchors, logObjective)
     -- The log pairs text with entries (MatchObjectives), so its places are cached apart. A pin
@@ -503,27 +636,55 @@ local function objectiveStop(questId, step, title, level, player, anchors, logOb
     end
     local have = logObjective and logObjective.numFulfilled
     local need = logObjective and logObjective.numRequired
-    local work = ns.Route.ObjectiveWork(text, have, need, not step.pinned and #step.points or nil)
-    -- What drops only now and then takes more kills than it asks for, and they all pay.
-    local kills = work / ns.Route.SECONDS_PER_UNIT
-    if ns.Farming.IsMeasured() then
-        kills = math.max(kills, work / ns.Farming.SECONDS_PER_KILL)
+    if not logObjective and step.asks then
+        have, need = 0, step.asks
     end
-    local creatureLevel = creatureLevelOf(cacheKey, step.entries)
+    local sold = step.points[1].sold -- all of it in one visit
+    local visit = step.entries[1] and step.entries[1].visit -- somewhere to go, or something to set off there
+    local units = not sold and not visit and not (logObjective and NOT_COUNTED[logObjective.type])
+        and ns.Route.ObjectiveUnits(text, have, need, not step.pinned and #step.points or nil) or nil
+    local creatureLevel, prey
+    if units then
+        creatureLevel, prey = creatureLevelOf(cacheKey, step.entries)
+    end
+    local wanted
     if creatureLevel then
-        work = work * ns.Xp.FightFactor(creatureLevel, level)
+        wanted = { units = units, group = step.group }
+        for _, entry in ipairs(step.entries) do
+            wanted.drops = wanted.drops or entry.drops and entry.drops()
+        end
     end
-    local options = ns.Route.Options(clusters, anchors, work)
+    local slower, richer = 1, 1
+    if logObjective and units then
+        slower, richer = ns.Headway.Factor(questId, index, have)
+    end
+    local function look(cluster)
+        local key = not step.pinned and cacheKey .. ":" .. player.continent .. ":" .. cluster.order
+        if creatureLevel then
+            local seconds, gain, kills = ns.Effort.Fighting(key, cluster.point, step.points, wanted, level,
+                creatureLevel)
+            return seconds * slower, gain * richer, kills
+        end
+        return ns.Effort.Gathering(key, cluster.point, step.points, units) * slower, 0
+    end
+    local work = units and units * ns.Route.SECONDS_PER_UNIT
+        or ns.Route.WORK_SECONDS[sold and KIND_PICKUP or visit or KIND_OBJECTIVE]
+    local options = ns.Route.Options(clusters, anchors, work, units and look or nil)
+    -- What the kills pay, on top of the quest's own reward. Elites pay well but take far longer than the estimate, so
+    -- they count for nothing.
+    local gain = creatureLevel and not step.group and options[1].gain * ns.Xp.KILL_FACTOR * ns.Xp.REST_FACTOR or 0
     return {
-        kind = KIND_OBJECTIVE, point = options[1].point, work = options[1].work, options = options,
-        -- Elites pay well but take far longer than the estimate, so they count for nothing.
-        gain = creatureLevel and not step.group and kills * ns.Xp.ForKill(creatureLevel, level)
-            * ns.Xp.KILL_FACTOR * ns.Xp.REST_FACTOR or 0, -- on top of the quest's own reward
+        kind = KIND_OBJECTIVE, point = options[1].point, work = options[1].work, options = options, gain = gain,
+        prey = creatureLevel and prey or nil, kills = options[1].kills,
         action = {
             -- The same key as FromQuestLog uses, so skipping and pinning mean the same step.
             key = KIND_OBJECTIVE .. ":" .. questId .. ":" .. index, kind = KIND_OBJECTIVE,
             questId = questId, title = title, detail = text, xp = 0,
             logIndex = logObjective and index or nil,
+            -- What one of them was reckoned to take and to pay.
+            unitSeconds = units and options[1].work / slower / units or nil,
+            unitGain = units and gain / richer / units or nil,
+            slower = slower,
         },
     }
 end
@@ -536,15 +697,64 @@ local function killGain(stops)
     return gain
 end
 
+--- What a quest is worth for each thing it takes that merchants are often out of: the way there can be in vain.
+--- An assumption; the game does not say how often.
+Candidates.SCARCE_SHARE = 0.7
+
+--- Marks a stop at somebody who may be out of what is needed.
+---@return number share of the quest's value that counts
+local function scarceness(stop)
+    if not stop.point.scarce then
+        return 1
+    end
+    stop.action.note = L.NOTE_SCARCE
+    return Candidates.SCARCE_SHARE
+end
+
 local SPECIAL_EVENT = 2 -- specialFlags: completed by an event, such as an escort
 --- Time for an escort or the like that starts at the quest giver, where the data has no place for it.
 --- An assumption; the game does not say.
 Candidates.EVENT_SECONDS = 300
+--- What an escort takes: the talk and the ambushes, and for each yard from the giver to where it ends somebody
+--- who walks. Assumptions too.
+Candidates.ESCORT_SECONDS = 150
+Candidates.ESCORT_PACE = 0.45
+Candidates.ESCORT_MOST = 600
+--- After this long it is over, one way or another: whoever it is has got there, or is lost.
+Candidates.ESCORT_LASTS = 900
+
+--- Words that say somebody has to be brought somewhere or kept alive.
+local ESCORT_WORDS = { "escort", "protect", "defend", "escape", "safety", "break out" }
+
+--- Whether a quest is an escort. They begin when the quest is taken, and whoever it is does not wait.
+---@param record table? from ns.Database.Quest
+---@return boolean
+function Candidates.IsEscort(record)
+    if not record or not record.triggerEnd or not record.triggerEnd[2] then
+        return false
+    end
+    if record.escort == nil then
+        record.escort = false
+        local text = (record.triggerEnd[1] or "") .. " " .. table.concat(record.objectivesText or {}, " ")
+        for _, word in ipairs(ESCORT_WORDS) do
+            record.escort = record.escort or Util.ContainsIgnoreCase(text, word)
+        end
+    end
+    return record.escort
+end
+
+--- Seconds from taking the quest to where it ends.
+---@param point table where it ends
+local function escortSeconds(record, point)
+    local _, yards = ns.Scoring.NearestPoint(ns.Locations.ForQuestGivers(record.startedBy), point)
+    return math.min(Candidates.ESCORT_MOST, Candidates.ESCORT_SECONDS + Candidates.ESCORT_PACE * (yards or 0))
+end
 
 --- A quest not yet in the log: pick up, every database objective, turn in.
 ---@param after number? the quest that has to be done first
 ---@param plain boolean? see questValue
-local function newQuest(record, level, player, after, plain)
+---@param across table? point on another continent, for what is not on this one
+local function newQuest(record, level, player, after, plain, across)
     local title = record.name or ("#" .. record.id)
     local xp = questXp(record, level)
     local stops = {}
@@ -553,6 +763,7 @@ local function newQuest(record, level, player, after, plain)
         return nil
     end
     local turnin = npcStop(KIND_TURNIN, record, record.finishedBy, title, xp, player)
+        or across and npcStop(KIND_TURNIN, record, record.finishedBy, title, xp, across)
     if not turnin then
         return nil
     end
@@ -561,19 +772,29 @@ local function newQuest(record, level, player, after, plain)
     if #objectives == 0 and Util.HasFlag(record.specialFlags or 0, SPECIAL_EVENT) then
         stops[1].work = Candidates.EVENT_SECONDS
     end
+    local pickup, sure = stops[1], 1
     for index, entry in ipairs(objectives) do
-        local stop = objectiveStop(record.id,
-            { index = index, text = entry.name, entries = { entry }, points = entry.points(), group = group },
-            title, level, player, anchors)
+        local step = { index = index, text = entry.name, entries = { entry }, points = entry.points(), group = group,
+            asks = entry.asks }
+        local stop = objectiveStop(record.id, step, title, level, player, anchors)
+            or across and objectiveStop(record.id, step, title, level, across, anchors)
         if not stop then
             return nil
         end
-        stops[#stops + 1] = stop
+        sure = sure * scarceness(stop)
+        if entry.event and Candidates.IsEscort(record) then
+            stop.work = escortSeconds(record, stop.point)
+            pickup.escort, pickup.exit = stop, stop.point
+            pickup.work = ns.Route.WORK_SECONDS.pickup + stop.work
+            pickup.action.note = L.NOTE_ESCORT
+        else
+            stops[#stops + 1] = stop
+        end
     end
     stops[#stops + 1] = turnin
     return {
         questId = record.id, xp = xp, stops = stops, after = after,
-        value = questValue(record.id, xp, level, plain) * difficulty(record, level) + killGain(stops),
+        value = questValue(record.id, xp, level, plain) * difficulty(record, level) * sure + killGain(stops),
     }
 end
 
@@ -584,7 +805,7 @@ local function logQuest(questId, record, entry, level, player)
     local title = entry.title or (record and record.name) or ("#" .. questId)
     local pays = logXp(entry, record, level)
     local xp = entry.foreign and 0 or pays -- somebody else's quest (ns.Group) pays them, not the player
-    local stops, turnin, missing = {}, nil, 0
+    local stops, turnin, missing, sure, underway = {}, nil, 0, 1, nil
     local points = turnInPoints(questId, record)
     -- One on another continent is only worth a boat trip once the quest is done.
     local point = ns.Scoring.NearestPoint(points, player) or (entry.ready and points[1])
@@ -596,22 +817,32 @@ local function logQuest(questId, record, entry, level, player)
     if not entry.ready then
         local anchors = { player, turnin and turnin.point }
         local group = Candidates.NeedsGroup(record, level)
+        local since = entry.takenAt and GetTime() - entry.takenAt
         for _, step in ipairs(openObjectives(questId, entry, record)) do
             step.group = group
             local stop = objectiveStop(questId, step, title, level, player, anchors,
                 entry.objectives[step.index] or {})
             if stop then
                 stops[#stops + 1] = stop
+                sure = sure * scarceness(stop)
+                if step.entries[1] and step.entries[1].event and Candidates.IsEscort(record) then
+                    stop.work = escortSeconds(record, stop.point)
+                    if since and since < Candidates.ESCORT_LASTS and not entry.foreign then
+                        underway, stop.work = #stops, math.max(30, stop.work - since)
+                        stop.action.note = L.NOTE_ESCORT_NOW
+                    end
+                end
             else
                 missing = missing + 1
             end
         end
     end
     -- Already picked up: the work done so far is sunk, so the rest is worth the full XP.
-    local value = questValue(questId, pays, level) * ((entry.ready or not record) and 1 or difficulty(record, level))
+    local value = questValue(questId, pays, level) * sure
+        * ((entry.ready or not record) and 1 or difficulty(record, level))
     if turnin and missing == 0 then
         stops[#stops + 1] = turnin
-        return { questId = questId, xp = xp, value = value + killGain(stops), stops = stops }
+        return { questId = questId, xp = xp, value = value + killGain(stops), stops = stops, underway = underway }
     end
     if #stops == 0 then
         return nil
@@ -620,7 +851,7 @@ local function logQuest(questId, record, entry, level, player)
     for _, stop in ipairs(stops) do
         stop.gain = stop.gain + share
     end
-    return { questId = questId, xp = 0, value = killGain(stops), stops = stops, partial = true }
+    return { questId = questId, xp = 0, value = killGain(stops), stops = stops, partial = true, underway = underway }
 end
 
 local function excluded(quest, isExcluded)
@@ -638,6 +869,7 @@ end
 --- Of quests that rule each other out, such as the same summons from three trainers, the route gets
 --- the one whose giver is closest.
 ---@param offered table<number, boolean> the quests that can be picked up
+---@param player table where from
 local function nearestOfItsKind(record, offered, player)
     local _, own = ns.Scoring.NearestPoint(ns.Locations.ForQuestGivers(record.startedBy), player)
     for _, otherId in ipairs(record.exclusiveTo or {}) do
@@ -659,6 +891,9 @@ end
 ---@param options table { isExcluded = fun(questId, key?): boolean, allowNew = boolean,
 ---                       eligibility = EligibilityContext, yield = fun()?,
 ---                       offers = QuestOffer[]? (the game's offers the scan missed),
+---                       leads = table<number, number[]>? (the quests that wait for a quest),
+---                       overseas = table? { ashore = point, zones = table<number, boolean> } (zones on another
+---                       continent that count too, and where the player gets there),
 ---                       weight = fun(questId): number? (how many players a quest helps) }
 ---@return RouteQuest[] quests
 ---@return number unknown quests in the log that cannot be placed
@@ -669,7 +904,7 @@ function Candidates.RouteQuests(playerState, pickupIds, player, options)
     local level = playerState.level
     local isExcluded = options.isExcluded or function() return false end
 
-    local yield = options.yield or function() end
+    local yield, sea = options.yield or function() end, options.overseas
     local weights = {} -- [questId] = how many players it helps
 
     local function add(quest)
@@ -690,9 +925,17 @@ function Candidates.RouteQuests(playerState, pickupIds, player, options)
         if not entry.failed then
             known[questId] = true
             local record = ns.Database.Quest(questId)
-            if not isTooHard(entry, record, level) and not add(logQuest(questId, record, entry, level, player))
-                and not isExcluded(questId) then
-                unknown = unknown + 1
+            if not isTooHard(entry, record, level) then
+                local quest = logQuest(questId, record, entry, level, player)
+                if not quest and sea then
+                    quest = logQuest(questId, record, entry, level, sea.ashore)
+                    if quest then
+                        quest.from = sea.ashore
+                    end
+                end
+                if not add(quest) and not isExcluded(questId) then
+                    unknown = unknown + 1
+                end
             end
         end
     end
@@ -718,12 +961,22 @@ function Candidates.RouteQuests(playerState, pickupIds, player, options)
         end
     end
     local offered = Util.ToSet(pickupIds)
+    --- The same for a quest that begins in one of the zones the player might cross the sea for.
+    local function overseas(record, plain)
+        local point = sea and ns.Scoring.NearestPoint(ns.Locations.ForQuestGivers(record.startedBy), sea.ashore)
+        local quest = point and sea.zones[point.uiMapId] and newQuest(record, level, sea.ashore, nil, plain, player)
+        if quest then
+            quest.from = sea.ashore
+        end
+        return quest
+    end
     for _, questId in ipairs(pickupIds) do
         -- The scan may be older than the last turn-in.
         local record = not known[questId] and not playerState.completed[questId] and ns.Database.Quest(questId)
         if record and nearestOfItsKind(record, offered, player) then
             -- A summons to a class quest that can be had without it is not worth a detour.
-            local quest = newQuest(record, level, player, nil, offered[record.nextQuestInChain or 0])
+            local plain = offered[record.nextQuestInChain or 0]
+            local quest = newQuest(record, level, player, nil, plain, sea and sea.ashore) or overseas(record, plain)
             if not quest then
                 left[questId] = "UNKNOWN"
             end
@@ -773,10 +1026,14 @@ function Candidates.RouteQuests(playerState, pickupIds, player, options)
             if record and record.nextQuestInChain and record.nextQuestInChain ~= 0 then
                 children[#children + 1] = record.nextQuestInChain
             end
+            for _, childId in ipairs(options.leads and options.leads[parent.questId] or {}) do
+                children[#children + 1] = childId
+            end
             local done = setmetatable({ [parent.questId] = true }, { __index = ancestors[parent] })
+            local siblings, giver = Util.ToSet(children), parent.stops[#parent.stops].point
             for _, childId in ipairs(children) do
                 local child = ctx and not known[childId] and ns.Database.Quest(childId)
-                if child then
+                if child and not Util.AnyIn(child.exclusiveTo, known) and nearestOfItsKind(child, siblings, giver) then
                     local completed = setmetatable({}, { __index = function(_, questId)
                         return done[questId] or ctx.completed[questId]
                     end })
@@ -796,8 +1053,9 @@ function Candidates.RouteQuests(playerState, pickupIds, player, options)
                     end
                     if ok then
                         known[childId] = true
-                        local quest = add(newQuest(child, level, player, parent.questId))
+                        local quest = add(newQuest(child, level, parent.from or player, parent.questId))
                         if quest then
+                            quest.from = parent.from
                             if needXp then
                                 markNextLevel(quest, needXp)
                             end

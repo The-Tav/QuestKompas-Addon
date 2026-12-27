@@ -5,6 +5,9 @@
 -- when the need is gone, whoever took care of it. A town is not marked in the data: the player is in
 -- one when such an NPC is close by, or stands in the same city (a map of its own that is far smaller
 -- than a zone).
+--
+-- Of those here, the list leads to one who stays in one place rather than one who walks around, and
+-- to one who has both food and drink when both are needed (ns.Services.Choose).
 
 local _, ns = ...
 local Town = ns.NewModule("Town")
@@ -27,8 +30,7 @@ Town.TRAINER_LEVELS = 2     -- what a trainer could not teach is brought up agai
 local BAGS = 4              -- the backpack is bag 0
 local GEAR_SLOTS = 18
 local AMMO_SLOT = 0
-local PROJECTILE, SHOT = 6, 3 -- item class and one of its subclasses, see Enum.ItemClass
-local SPELL_DRINK, SPELL_FOOD = 430, 433 -- the spells behind all food and drink share these names
+local SHOT = 3              -- subclass of a projectile, see Enum.ItemClass
 local CLASS_WARRIOR, CLASS_ROGUE, CLASS_MAGE = 1, 4, 8
 
 -- In the order they are listed. `service` is who to see for it (ns.Services); for ammunition see
@@ -60,9 +62,7 @@ function Town.MarkDirty()
     dirty = true
 end
 
-local function secret(value)
-    return issecretvalue and issecretvalue(value) or false
-end
+local secret = ns.Util.IsSecret
 
 -- What the player needs -------------------------------------------------------------------------
 
@@ -144,16 +144,14 @@ function Town.Money(copper)
     return table.concat(parts, " ")
 end
 
---- One look through the bags. Food and drink are known by the spell behind them.
+--- One look through the bags.
 ---@return table? bags { junk = stacks, value = copper, free = slots, food, drink = counts }
 local function readBags()
     local container = C_Container
     if not (container and container.GetContainerNumSlots and container.GetContainerItemInfo) then
         return nil
     end
-    local item, spell = C_Item, C_Spell
-    local foodName = spell and spell.GetSpellName and spell.GetSpellName(SPELL_FOOD)
-    local drinkName = spell and spell.GetSpellName and spell.GetSpellName(SPELL_DRINK)
+    local item = C_Item
     local bags = { junk = 0, value = 0, free = 0, slots = 0, food = 0, drink = 0 }
     for bag = 0, BAGS do
         local slots = container.GetContainerNumSlots(bag) or 0
@@ -169,17 +167,11 @@ local function readBags()
                     local price = item and item.GetItemInfo and select(11, item.GetItemInfo(info.itemID)) or 0
                     bags.junk, bags.value = bags.junk + 1, bags.value + price * (info.stackCount or 1)
                 end
-                local use = item and item.GetItemSpell and item.GetItemSpell(info.itemID)
-                if use and use == foodName then
-                    bags.food = bags.food + (info.stackCount or 1)
-                elseif use and use == drinkName then
-                    bags.drink = bags.drink + (info.stackCount or 1)
-                end
-                if item and item.GetItemInfoInstant then
-                    local class, subclass = select(6, item.GetItemInfoInstant(info.itemID))
-                    if class == PROJECTILE then
-                        saved.ammoKind = subclass
-                    end
+                local supply = ns.People.SupplyKind(info.itemID)
+                if supply == "food" or supply == "drink" then
+                    bags[supply] = bags[supply] + (info.stackCount or 1)
+                elseif supply then
+                    saved.ammoKind = supply == "shots" and SHOT or nil
                 end
             end
         end
@@ -198,11 +190,12 @@ end
 
 --- Running low on something. Only for what has been seen on the character before: then it is certain
 --- that the addon can tell it when it is there.
-local function needSupply(kind, count, wanted, some, none)
+---@param like string? another kind that is told in the same way, so seeing that will do
+local function needSupply(kind, count, wanted, some, none, like)
     if count > 0 then
         saved.carries[kind] = true
     end
-    if count >= wanted or not saved.carries[kind] then
+    if count >= wanted or not (saved.carries[kind] or like and saved.carries[like]) then
         return nil
     end
     return { title = count > 0 and some:format(count) or none }
@@ -217,9 +210,10 @@ local function readNeeds()
         if ns.Settings.Get("townSupplies") then
             local class = state.classId
             if class ~= CLASS_MAGE then -- mages make their own
-                found.food = needSupply("food", bags.food, Town.FOOD, L.TOWN_FOOD, L.TOWN_FOOD_NONE)
+                found.food = needSupply("food", bags.food, Town.FOOD, L.TOWN_FOOD, L.TOWN_FOOD_NONE, "drink")
                 if class ~= CLASS_WARRIOR and class ~= CLASS_ROGUE then
-                    found.drink = needSupply("drink", bags.drink, Town.DRINK, L.TOWN_DRINK, L.TOWN_DRINK_NONE)
+                    found.drink = needSupply("drink", bags.drink, Town.DRINK, L.TOWN_DRINK, L.TOWN_DRINK_NONE,
+                        "food")
                 end
             end
         end
@@ -240,8 +234,7 @@ local atTrainer = false
 
 --- Whether the open window is the player's class trainer, not one for a profession or weapons.
 local function isClassTrainer(level)
-    local guid = UnitGUID and UnitGUID("npc")
-    local npcId = guid and not secret(guid) and tonumber((select(6, strsplit("-", guid))))
+    local npcId = ns.Util.NpcId("npc")
     if npcId and ns.Services.Is("trainer", npcId) then
         return true
     end
@@ -302,12 +295,26 @@ local function serviceOf(task)
     return task.kind == "ammo" and saved.ammoKind == SHOT and "shots" or task.service
 end
 
+-- Food and drink are bought together when somebody has both.
+local PAIR = { food = "drink", drink = "food" }
+local ALSO = { food = L.TOWN_ALSO_FOOD, drink = L.TOWN_ALSO_DRINK }
+
+--- Who here to see for a task.
+---@param isAllowed (fun(place: table, yards: number): boolean)?
+---@return table? place, number? yards see ns.Services.Choose
+local function choose(task, player, isAllowed)
+    local other = PAIR[task.kind]
+    return ns.Services.Choose(serviceOf(task), other and needs[other] and not hidden(other) and other or nil, player,
+        isAllowed)
+end
+
 local function rowFor(task, place, distance)
-    local need, key = needs[task.kind], "town:" .. task.kind
-    local npcName = ns.Database.NpcName(place.npcId)
+    local need, key, other = needs[task.kind], "town:" .. task.kind, PAIR[task.kind]
+    local npcName = place.point.label
     return { kind = task.kind, key = key, title = need.title, tooltip = need.tooltip, npcName = npcName,
         entry = { point = place.point, distance = distance, score = 0, action = { key = key, kind = task.kind,
-            questId = key, title = need.title, detail = npcName, xp = 0 } } }
+            questId = key, title = need.title, detail = npcName, xp = 0,
+            note = other and ns.Services.Is(other, place.npcId) and ALSO[other] or nil } } }
 end
 
 --- One look per planner tick.
@@ -328,11 +335,11 @@ function Town.Update(player, now)
         if hidden(kind) then
             rows[kind] = nil
         elseif needs[kind] or row then
-            local place, distance = ns.Services.Nearest(serviceOf(task), player)
             local limit = row and Town.LEAVE_YARDS or Town.NEAR_YARDS
-            local here = place and (distance <= limit
-                or (place.point.uiMapId == player.uiMapId and isCity(player.uiMapId)))
-            if not here then
+            local place, distance = choose(task, player, function(one, yards)
+                return yards <= limit or (one.point.uiMapId == player.uiMapId and isCity(player.uiMapId))
+            end)
+            if not place then
                 rows[kind] = nil
             elseif needs[kind] then
                 rows[kind], any, open = rowFor(task, place, distance), true, true
@@ -376,7 +383,7 @@ end
 function Town.Entry(key, player)
     for _, task in ipairs(TASKS) do
         if key == "town:" .. task.kind and needs[task.kind] and not hidden(task.kind) then
-            local place, distance = ns.Services.Nearest(serviceOf(task), player)
+            local place, distance = choose(task, player)
             return place and rowFor(task, place, distance).entry or nil
         end
     end

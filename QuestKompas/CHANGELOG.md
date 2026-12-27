@@ -1,5 +1,87 @@
 # Changelog
 
+## 1.8.2
+
+### The route takes what pays first (1.8.2)
+- **A quest is not better because you have it.** The route used to do everything in your log, however long it took. Now every quest is measured by what it gives for the time it adds, and what does not pay yet waits, also when it is in your log already. What is ready to be handed in still comes along.
+- **When another zone pays better, that is where you go.** The route compares whole plans, here and in the richest zones around, and the line under it names the zone it goes on to.
+- **The time a quest takes is worked out from the creatures themselves**: how close together they stand, their level where they stand, whether they are elites, how many the quest asks for and how long they take to come back. Ten boars in a field are quick, ten of something with three spawns along a river are not.
+- **It knows how often something drops.** Six of an item that every second creature carries are twelve kills, not six. The chances come from QuestieDB.
+- **Kills that count for two quests are counted once.** More than a third of the quests with something to kill share creatures with another quest of about your level. The route fetches both first and does them in one go.
+- **It stays on course.** Two plans can be almost equally good, and the arrow could change its mind on the way, in the worst case over and over. Now the next step stays unless another is clearly better.
+- **A mountain in between counts.** The route went by the straight line, so Azshara looked three minutes away from Winterspring when it is a walk of twenty. With Shortest Path Forever installed it now asks how far the walk really is, for every step of the route and for what else there is to do near it, and plans again when something is further away than it looked. Without that addon it learns from your own steps: a place that is still as far away after minutes of walking gets that time added.
+- **A zone counts for what it pays in the time.** The route used to judge other zones by their largest quest, and one that takes half an hour hid how well a place such as Mount Hyjal pays for what is quick to do there.
+- **It does not turn back.** Where a path leads round a hill, two places could be the closer one by turns, and the arrow sent you to and fro between them. What the route has turned away from it now leaves alone for five minutes, and twice as long the next time, unless you have done something in the meantime or walk right past it.
+- **It notices when a quest drags on.** Others are killing the same creatures, or the one thing you need hardly ever drops: when a step goes much slower than it should, the route counts with the time it really takes. When it does not pay any more at that rate, the route goes on to something better and says why. A few hours later the step gets another chance.
+- **A full quest log no longer means no new quests.** The route hands in first and picks up when there is room.
+- **Quests that want something from a vendor are part of the route**, such as *Keeping the Light On* and *Replacement Phial*. The step says whom to buy it from.
+- **The route crosses the sea when that pays.** It used to stay on the continent the player is on, however little was left there. Now the two best zones on the other one count too, with the way to the dock, the wait and the ride: a Horde player of level 37 who is done in Desolace and Dustwallow Marsh goes on to Stranglethorn Vale. Quests that lead over there are taken along, and the step says so when a flight path gets you to the dock.
+- **The route knows what a quest leads to in 1,100 more cases.** QuestieDB names the next quest of a chain, but one in three of the quests that wait for another is not named that way, such as the tiger, panther and raptor hunts in Stranglethorn after *Welcome to the Jungle*, which pays next to nothing by itself. They now count when the route weighs what to do first.
+- What an innkeeper sells is bought there, also when a few creatures have it. *Beer Basted Boar Ribs* sent dwarves of level 7 after Rhapsody Malt among creatures of level 15 to 30, and Innkeeper Belm sells it next door.
+- What your own side carries is no reason to go to them: an Alliance player is not sent to the miners of Nethergarde for draenethyst, whom nobody of the Alliance can attack. When they are the only ones who have it, they hand it over.
+- 119 quests are in the data, but no player has seen them in WoW Forever. The route no longer sends you to them unless somebody offers one.
+- **The route does not wait for a quest that is not there.** The quest data and the game do not always agree in WoW Forever. When you talk to somebody who should have a quest for you and does not, the addon says so once and goes on without it, instead of pointing at them until you press Skip. It asks again at the next level.
+- **Your Hearthstone is known from the start.** The game only tells the name of the place. The addon now finds the innkeeper there, instead of waiting until you have used it once. The route uses it when that saves two minutes or more, so it is not spent on next to nothing.
+- For each quest in your log the addon knows whether to do it now, later or not at all, and why. `/qk why <id>` says so.
+- **Escorts are escorts.** About 60 quests were taken for something you do in 18 seconds. Now they count for the minutes they take, the route goes on from where they end, and from the moment you take one it comes before everything else. The step says so before you take it, and the addon does not accept one for you.
+- **You are not sent out of a zone for next to nothing.** The longer the longest way in a plan is, the better the plan has to be, also when there is something small to do here first. A dwarf of level 10 left Loch Modan for Westfall for a gain that was hardly there.
+- Things that lie on the ground are no longer taken for a fight because a boss somewhere has them too. *Rite of Vision* in Mulgore was left for when you had a group, for a boss in Maraudon carries Well Stones.
+- **Talking to somebody is not a fight.** Three in ten of the creatures that quests name are there to be talked to, freed or healed. The addon reckoned with a fight, and with XP for killing them, so *Welcome to Shen'dar Village*, *Discipline* and about 280 other quests got the wrong time and the wrong worth.
+- How many a quest asks for is read right in 63 more quests. Of the *8 Skeletal Warriors and 6 Skeletal Mages* it made 8 of each, and of *8 Water Seekers, 8 Thornweavers and 3 Hunters* one of each.
+- What many kinds of creatures have is looked for with all of them. The addon only knew the first twelve kinds, so *Thelsamar Blood Sausages*, *Wild Eyes* and about 110 other quests seemed further away or slower than they are, and the arrow could lead past what stood right there.
+- What is only found inside something else is looked for where that something is. *Ferocitas the Dream Eater* in Teldrassil had no known place for Tallonkai's Jewel, which is in a necklace she carries, so the route left the quest out.
+- Planning a route takes about half the time it did.
+- **Where you are going stays where you are going.** The arrow could change its mind a few steps before you got there, because something else had come nearer or you had picked up a quest on the way. Now the step you have set out for stays first until it is done, and what is new comes after it. When you are nearly there, not even a much better plan changes that. Only when it is still more than 200 yards off can a stop right beside the way come before it, and then the window says what you are on the way to. Skip it, pin another step or walk away from it, and the route goes with you.
+- **A quest for your class that is on offer right here is taken along**, also when it leads across the sea or gives little XP, and the step says where you turn it in. The route used to leave such quests out without a word.
+- **The route goes on when somebody is sold out.** Some things merchants have only a few of, such as the Bronze Tube for *Look To The Stars*, and then they are not in the window at all. The addon now sees that when you open the window and says so, and the route goes to somebody else or on without it, and tries again later. The step says beforehand when there may be none left.
+### Fewer clicks on the way (1.8.2)
+- **A button for the quest's item, right beside the arrow.** Some quests want you to use something on a creature or at a place, and it sits somewhere in your bags. When the next step takes such an item, it is now on a button at the arrow, with how many you have and how long until it can be used again. When the route wants you to use your Hearthstone, that is there too.
+- **A button that targets the right creature.** When you get near the step, a button on the other side of the arrow targets the nearest living creature the quest wants, or the person you have to talk to. When several kinds will do, it tries them one after the other. That is also the quickest way to spot somebody who walks around.
+- **Both can have a key of their own.** Right-click a button and choose *Choose a key*, or look under *Options > Keybindings > QuestKompas*. A key keeps doing what the next step takes, so one key is enough for every quest.
+- The game does not let an addon change such buttons in a fight, so they catch up when it is over.
+- **Fly with one click.** When the route goes on with a flight, the flight master's map has a button, *Fly to Sentinel Hill, Westfall*, and that flight point is lit up. Nothing flies by itself.
+- **See which reward is worth taking.** When you can choose, a coin marks the one that sells for the most. A green arrow marks a weapon that does more damage per second than yours, with both numbers in the tooltip. It looks at the kind of weapon your class levels with: a wand for mages, priests and warlocks, a bow, crossbow or gun for hunters. Druids get no arrow, because their forms do not use it. The choice is still yours.
+- All four have a switch in the options.
+- **Accept quests** is now **Accept quests for the route**. It took everything on offer. Now it takes only what the route needs, and the rest stays in the window for you to take yourself.
+
+### The arrow and the way (1.8.2)
+- **The arrow is much calmer.** It pointed at the nearest bit of the way, so a few steps beside the road were enough for it to swing out to the side. Now it looks 40 yards ahead along the way and leads you back to it bit by bit, and it turns gently when the way does. It also stays green for longer.
+- **It leads you round more of the hills you cannot climb.** The walking map allows climbs that the game does not, for example over a hill in the northeast of Duskwood. The limit is now set by where players really got up. On 394 walks from real routes, 4 in 100 still cross a place that steep, and it was 15. The walks are about 2 % longer for it.
+- When you get stuck, the way round begins where the arrow pointed.
+- **In Stormwind the way stays on the streets.** The walking map has bare ground under the whole city, without walls, and the way could run down there: from the gryphon master to Stormwind Keep it went straight through the back wall. The addon now finds out which floor each place in the city is on. The route also reckons with the real distances there.
+
+### People who walk around (1.8.2)
+- **The arrow no longer says *You are there* when nobody is.** The quest data has one place for each NPC, and for some that is only where their walk begins. Myra Tyrngaarde, who sells bread in Ironforge, walks up to 56 yards away from it. Now the addon knows the rounds of those who walk: vendors, trainers, quest givers, whoever you hand in to and single creatures to kill. The step says *Walks around here*, and once you are near, the arrow leads along the round, from one stretch you have not looked at to the next. It lets go when you target them or talk to them.
+- **Food and drink come from somebody who stays put.** The list in town leads to a vendor with a fixed place rather than one you have to look for, and to one who sells both when you need both. A line under the step says when the vendor for one has the other as well.
+- **The list no longer forgets drink.** If your class drinks and the addon has seen food on you, it also says when you have no drink at all.
+- **It remembers what it sees**, for all your characters. When you talk to somebody who is not where the quest data has them, the place is remembered. When you open a merchant's window, so is what they sell, and nobody is sent there again for something they do not have.
+- For somebody to talk to, the arrow now stays until you are 5 yards away, close enough to talk. It also stays when the place is right above or below you and Shortest Path Forever knows that the way there is longer.
+
+### Found in a review of the whole addon (1.8.2)
+- **A quest to talk to somebody no longer counts as one for a group.** Tirion Fordring, Velarok Windblade and about 20 others are elites, so quests that only want you to listen to them, such as *Redemption* and *A Grand Adventure* on Zephras Isle, were left for when you had a group.
+- **Quests that both sides have no longer send you to the other side's capital.** About 75 quests, many of them class quests such as *An Imp's Request* and *Magecraft*, are given by a trainer in every capital, and the route took whichever was nearest. The step also names the one it leads to, where it used to name the first in the list.
+- **In a party the addon no longer plans the route over and over.** Every time the game mentioned the party, the route was planned again, and while somebody's name was not known yet, for example when they were offline or just loading in, it never stopped. That took part of every frame. Now it plans anew when the party has really changed.
+- The war effort for Ahn'Qiraj, the Scourge invasion and Children's Week are only on the route while they are on.
+- In a party, elite quests also count for a group when you have turned the shared route off.
+- **Grey items are not sold before the addon knows what your quests need.** Right after logging in next to a merchant, it could be a moment too early.
+- If you sell something a quest needs and no longer have the money to buy it back, the addon says that you can still do so, instead of saying that it did.
+- A tram or a portal taken right after your Hearthstone is no longer remembered as the place of your inn.
+- When you log out inside a dungeon, the time you are away does not count as time in the run.
+- Settings that another version or a broken file left behind can no longer stop the addon from starting.
+- The line about the next zone names a boat, zeppelin or tram only when the route takes it. In Ironforge it told a player to take the tram to Stormwind, right under a step that said to fly to Lakeshire.
+- The green light behind a finished step no longer ends right at its words.
+- **Ready for the next version of Shortest Path Forever.** It stores its walking map in a new way, and QuestKompas could not have read most of it. The arrow would again have led you over hills that are too steep. Both ways are read now.
+- QuestKompas is on CurseForge now, and the line in the chat about a new version points there.
+
+### Clean up your quest log (1.8.2)
+- **QuestKompas can help you empty a full or messy quest log.** When two quests or more in it are not worth doing, a line in the window says so, once. Click it, choose *Clean up quest log* in the right-click menu, or type `/qk cleanup` at any time.
+- The window lists the quests in three groups, each with the reason: those **not worth doing**, those that are **better later** (*Too hard until level 32*, *Done inside Gnomeregan*), and those the data knows too little about. It goes by the same judgement as the route, so the two agree.
+- **You choose, and nothing goes by itself.** Only quests that are plainly not worth it are ticked when the window opens. Before anything is abandoned you see the names once more, and which items go with them.
+- It never lists a quest that is ready to turn in, on your route, at least half done, for your class, needed for one of those, or that you could not get again. The same goes for one that soon leads to something better.
+- When a quest may be hard to get back, or you would lose what you have done, it says so, and the quest is not ticked. After you abandon one, the chat tells you who has it.
+- What you abandon is not suggested again before you are at the level for it. `/qk reset` forgets that.
+- When your quest log is full, the line about it now points to `/qk cleanup` if there is something to abandon.
+
 ## 1.8.1
 
 ### Fixed in the route (1.8.1)

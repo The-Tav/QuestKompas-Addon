@@ -2,7 +2,7 @@
 ## Title: QuestKompas
 ## Notes: Plans your leveling route: the next quests to pick up, do and turn in, with an arrow that shows the way. Uses QuestieDB.
 ## Author: The-Tav
-## Version: 1.8.1
+## Version: 1.8.2
 ## Category: Quests
 ## X-License: GPL-3.0-or-later
 ## X-Curse-Project-ID: 1898591
@@ -25,18 +25,23 @@ Data\Database.lua
 Data\ForeverSupplement.lua
 Data\Transports.lua
 Data\Tips.lua
+Data\Unseen.lua
 Data\Zones.lua
 Data\FlightPoints.lua
 Data\Locations.lua
+Data\People.lua
 Data\Offers.lua
 Data\QuestPins.lua
 
 Logic\Xp.lua
+Logic\Asks.lua
+Logic\Effort.lua
 Logic\Eligibility.lua
 Logic\PlayerState.lua
 Logic\Candidates.lua
 Logic\Together.lua
 Logic\Scoring.lua
+Logic\Detours.lua
 Logic\Travel.lua
 Logic\Route.lua
 Logic\Movement.lua
@@ -53,13 +58,21 @@ Logic\Services.lua
 Logic\Hearth.lua
 Logic\Diary.lua
 Logic\QuestItems.lua
+Logic\Chains.lua
+Logic\Abandon.lua
+Logic\Cleanup.lua
 Logic\Merchant.lua
 Logic\QuestDialog.lua
+Logic\Refused.lua
+Logic\Headway.lua
 Logic\Town.lua
 Logic\Dungeons.lua
 Logic\Group.lua
 Logic\Updates.lua
 Logic\Nearby.lua
+Logic\Verdict.lua
+Logic\StepHelp.lua
+Logic\Rewards.lua
 Logic\Planner.lua
 Logic\Report.lua
 
@@ -72,12 +85,16 @@ UI\Themes\Faction.lua
 UI\Steps.lua
 UI\Waypoint.lua
 UI\BagMarks.lua
+UI\RewardMarks.lua
 UI\Notices.lua
 UI\MainFrame.lua
 UI\DiaryFrame.lua
+UI\CleanupFrame.lua
 UI\LevelUp.lua
 UI\Arrow.lua
+UI\StepButtons.lua
 UI\MapButton.lua
+UI\FlightHelp.lua
 UI\MapRoute.lua
 UI\MinimapRoute.lua
 UI\Options.lua

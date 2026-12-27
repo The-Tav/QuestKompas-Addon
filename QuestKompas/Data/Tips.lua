@@ -32,6 +32,13 @@ Tips.QUESTS = {
     [6501] = { turnin = L.TIP_HALEH, src = "The Dragon's Eye (quest)" },
 }
 
+-- Things quests ask for that merchants have only a few of at a time, so they are often sold out. What the player
+-- sees for themselves comes on top (ns.People).
+Tips.SCARCE = {
+    [4371] = true, -- Bronze Tube; src = "Look To The Stars (Classic)"
+    [4389] = true, -- Gyrochronatom; src = "Gyrochronatom"
+}
+
 Tips.NPCS = {}
 Tips.OBJECTS = {
     [2553] = 18, -- A Soggy Scroll: under the bridge, which is at 25

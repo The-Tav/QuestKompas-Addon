@@ -121,7 +121,8 @@ function Waypoint.Tidy(entries, now)
     places[#places + 1] = ns.WalkMaps.JourneyGoal()
     for _, place in ipairs(places) do
         for _, entry in ipairs(entries) do
-            local from = entry.flight and entry.flight.from
+            local how = ns.Travel.FirstOf(entry.flight)
+            local from = how and how.from
             if isPoint(place.map, place.x, place.y, entry.point)
                 or from and isPoint(place.map, place.x, place.y, from) then
                 ours.map, ours.x, ours.y = place.map, place.x, place.y

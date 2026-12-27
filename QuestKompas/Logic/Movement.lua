@@ -14,6 +14,7 @@ Movement.POLL_SECONDS = 0.2
 Movement.DROP_SECONDS = 1     -- falling longer than a jump: a drop you cannot walk back up
 Movement.SPEED_SLACK = 1.5    -- the polled speed can miss a short sprint
 Movement.STILL_YARDS = 3      -- position noise while standing still
+Movement.MAX_SPEED = 20       -- yards per second; the fastest mount runs 14, so more is not the player's own way
 Movement.STUCK_SECONDS = 8    -- running this long ...
 Movement.STUCK_YARDS = 12     -- ... without getting further than this from where it began: stuck
 
@@ -21,6 +22,7 @@ local maxSpeed    -- the character's own top speed since the last sample, nil wh
 local fallingFor = 0
 local last        -- { continent, wx, wy, time }
 local ranFor = 0  -- seconds of running since the last sample
+local yards = 0   -- how far the player has walked or ridden since logging in
 local struggle    -- { continent, wx, wy, ran = seconds of running that have led nowhere from here }
 
 function Movement.Reset()
@@ -66,6 +68,12 @@ function Movement.Stuck()
     return false
 end
 
+--- How far the player has walked or ridden since logging in, boats and flights left out.
+---@return number yards
+function Movement.Yards()
+    return yards
+end
+
 --- One position sample per planner tick.
 ---@param player table? { continent, wx, wy }
 ---@param now number seconds
@@ -83,9 +91,13 @@ function Movement.Sample(player, now)
         return false -- ghosts are faster and walk on water
     end
     watchStruggle(player, ran)
-    if not before or before.continent ~= player.continent or not speed then
+    if not before or before.continent ~= player.continent then
         return true
     end
     local moved = ns.Util.Distance(before.wx, before.wy, player.wx, player.wy)
-    return moved <= speed * Movement.SPEED_SLACK * (now - before.time) + Movement.STILL_YARDS
+    local walked = not speed or moved <= speed * Movement.SPEED_SLACK * (now - before.time) + Movement.STILL_YARDS
+    if walked and moved <= Movement.MAX_SPEED * (now - before.time) then
+        yards = yards + moved
+    end
+    return walked
 end

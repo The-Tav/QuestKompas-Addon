@@ -88,11 +88,15 @@ end
 ---@return table[] joined the same items, and a new one with `parts` (the items) for each group
 function Together.Join(list)
     local groups, result = {}, {}
+    -- What a vendor sells is a visit of its own, even next to where the rest is done.
+    local function isWork(item)
+        return Together.IndexOf(item.action) ~= nil and not item.point.sold
+    end
     for _, item in ipairs(list) do
         local home
-        if Together.IndexOf(item.action) then
+        if isWork(item) then
             for _, group in ipairs(groups) do
-                if Together.IndexOf(group[1].action) and group[1].action.questId == item.action.questId
+                if isWork(group[1]) and group[1].action.questId == item.action.questId
                     and Together.IsNear(group[1].point, item.point) then
                     home = group
                     break

@@ -6,6 +6,9 @@
 -- through, so the player always has the last word. What a later quest asks for is only pointed out.
 --
 -- Holding Shift while opening the merchant leaves everything alone for that visit.
+--
+-- It also looks at what there is to buy. A merchant with only a few of a thing can be sold out: then it is not in
+-- the window at all, and the route has to go on instead of pointing at them for ever.
 
 local _, ns = ...
 local Merchant = ns.NewModule("Merchant")
@@ -16,6 +19,7 @@ Merchant.STEP_SECONDS = 0.3    -- between two looks at the bags while selling
 Merchant.BATCH = 6             -- items sold per step; the server refuses too many at once
 Merchant.PATIENCE_STEPS = 10   -- give up after this many steps in which nothing was sold
 Merchant.SETTLE_SECONDS = 0.4  -- after a sale, until the bags show it
+Merchant.BOUGHT_SECONDS = 2    -- after the player bought something, until the quest log and the route know
 
 local LAST_BAG = 5             -- the backpack is bag 0, the reagent bag 5
 local POOR = 0
@@ -120,6 +124,10 @@ local function sellStep(this)
     if not isOpen(this) then
         return
     end
+    if not ns.QuestItems.IsReady() then -- right after login: what quests need is still being read
+        C_Timer.After(Merchant.STEP_SECONDS, function() sellStep(this) end)
+        return
+    end
     for key, item in pairs(this.selling) do
         local info = C_Container.GetContainerItemInfo(item.bag, item.slot)
         if not info or info.itemID ~= item.itemId then
@@ -215,9 +223,14 @@ local function hasEnough(itemId, name, left)
     return required ~= nil and left >= required
 end
 
+---@return boolean bought false when the merchant no longer has it, or it costs more than the player has now
 local function takeBack(sale)
     for index = GetNumBuybackItems() or 0, 1, -1 do
         if C_MerchantFrame.GetBuybackItemID(index) == sale.itemId then
+            local price = select(3, GetBuybackItemInfo(index)) or 0
+            if price > GetMoney() then
+                return false
+            end
             BuybackItem(index)
             return true
         end
@@ -229,6 +242,10 @@ end
 local function check(this, sale)
     local itemId = sale.itemId
     if not itemId or this.allowed[itemId] or not isOpen(this) or not ns.Settings.Get("questItemGuard") then
+        return
+    end
+    if not ns.QuestItems.IsReady() then
+        C_Timer.After(Merchant.SETTLE_SECONDS, function() check(this, sale) end)
         return
     end
     -- What was sold on an earlier visit can turn up in the list late. Only what has left the bags since
@@ -244,19 +261,74 @@ local function check(this, sale)
         return
     end
     this.allowed[itemId] = true -- said once per visit, and after that the player knows
-    if reason == "later" then
-        local need = ns.QuestItems.Later(itemId)[1]
-        Util.Print(L.MERCHANT_LATER:format(linkOf(itemId), ns.Steps.Title(need)))
-    elseif takeBack(sale) then
-        local need = reason == "now" and ns.QuestItems.Now(itemId, name)[1]
+    local need = reason == "now" and ns.QuestItems.Now(itemId, name)[1]
+        or reason == "later" and ns.QuestItems.Later(itemId)[1] or nil
+    if reason ~= "later" and takeBack(sale) then
         Util.Print(need and L.MERCHANT_TOOK_BACK:format(linkOf(itemId), ns.Steps.Title(need))
             or L.MERCHANT_TOOK_BACK_STARTS:format(linkOf(itemId)))
+    else
+        Util.Print(need and L.MERCHANT_LATER:format(linkOf(itemId), ns.Steps.Title(need))
+            or L.MERCHANT_LATER_STARTS:format(linkOf(itemId)))
+    end
+end
+
+-- What there is to buy ------------------------------------------------------------------------------
+
+--- The open merchant's goods.
+---@return table<number, number>? stock [itemId] = how many there are, -1 for any number; nil while the game is
+---  still loading some of them
+local function readStock()
+    local stock, count = {}, GetMerchantNumItems() or 0
+    for index = 1, count do
+        local itemId, info = GetMerchantItemID(index), C_MerchantFrame.GetItemInfo(index)
+        if not itemId or not info or not info.name then
+            return nil
+        end
+        local before = stock[itemId]
+        stock[itemId] = (before == -1 or info.numAvailable == -1) and -1 or (before or 0) + info.numAvailable
+    end
+    return count > 0 and stock or nil
+end
+
+local function lookAtStock(npcId, looks)
+    if Util.NpcId("npc") ~= npcId then
+        return
+    end
+    local stock = readStock()
+    if not stock then
+        if looks > 1 then
+            C_Timer.After(ns.People.LOOK_SECONDS, function() lookAtStock(npcId, looks - 1) end)
+        end
+        return
+    end
+    local gone, changed = ns.People.SeeStock(npcId, ns.Locations.BoughtFrom(npcId), stock)
+    for _, itemId in ipairs(gone) do
+        if ns.Planner.BuysFrom(npcId, itemId) then
+            -- Whatever is not bound can be had from other players, too.
+            local isBound = (select(14, C_Item.GetItemInfo(itemId)) or 1) ~= 0
+            Util.Print((isBound and L.SOLD_OUT or L.SOLD_OUT_AUCTION):format(ns.People.Name(npcId) or "?",
+                linkOf(itemId)))
+        end
+    end
+    if changed then
+        ns.Locations.StockChanged()
+        ns.Candidates.InvalidateCache()
+        ns.Planner.MarkAllDirty()
+    end
+end
+
+--- Looks for what quests ask for among the goods of the open merchant.
+local function seeStock()
+    local npcId = Util.NpcId("npc")
+    if npcId and #ns.Locations.BoughtFrom(npcId) > 0 and C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+        lookAtStock(npcId, ns.People.LOOKS)
     end
 end
 
 -- Events --------------------------------------------------------------------------------------------
 
 function Merchant.Opened()
+    seeStock()
     if visit or IsShiftKeyDown() then
         return
     end
@@ -281,6 +353,7 @@ end
 
 --- The merchant's list changed: something was sold or bought back.
 function Merchant.Updated()
+    C_Timer.After(Merchant.BOUGHT_SECONDS, seeStock)
     local this = visit
     if not this then
         return

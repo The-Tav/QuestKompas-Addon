@@ -238,7 +238,7 @@ function Farming.Quests(player, options)
     for index, entry in ipairs(ranked) do
         local place = entry.place
         if index <= Farming.MAX_CHOICES or (options.keep and options.keep[place.key]) then
-            local action = { key = place.key, kind = "farm", questId = place.key,
+            local action = { key = place.key, kind = "farm", questId = place.key, names = place.names,
                 title = table.concat(place.names, ", ", 1, math.min(2, #place.names)) }
             local stop = { kind = "farm", point = place.point, action = action }
             local quest = { questId = place.key, farm = true, stops = { stop } }

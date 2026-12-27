@@ -17,7 +17,7 @@
 --   headerArt      art for the small buttons, else they are signs
 --   headerButtonText, buttonText     the colour of the words in each state
 --   surfaces       backgrounds and borders by part: window, content (the field), toast, row, label,
---                  button, headerButton, and panel for the other windows when they are not to look
+--                  button, headerButton, checkbox, and panel for the other windows when they are not to look
 --                  like `window`; see Theme.Surface
 --   divider        the line across the field: art with a height and its reach beyond the text
 --   flash          art that lights up when a step was done
@@ -25,6 +25,7 @@
 --                  ("now"): colour of the text, and a disc under it with its scale
 --   bars           xp and chart: fill and border
 --   map            the lines on the world map and the dots on the minimap
+-- One more surface, `slot`, is the frame of an action button; see Theme.Slot.
 
 local _, ns = ...
 local L = ns.L
@@ -116,6 +117,12 @@ ns.Theme.Register("classic", {
             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", tile = true, tileSize = 16, edgeSize = 16,
             insets = { left = 4, right = 4, top = 4, bottom = 4 }, color = { 0.03, 0.02, 0.01, 0.80 },
             borderColor = { 0.60, 0.56, 0.50 } } },
+        slot = { -- the file has room around the frame
+            { game = "Interface\\Buttons\\UI-Quickslot2", inset = -13, layer = "ARTWORK" },
+            { game = "Interface\\Buttons\\ButtonHilight-Square", blend = "ADD", layer = "ARTWORK",
+                when = { hover = true } },
+            { game = "Interface\\Buttons\\UI-Quickslot-Depress", layer = "ARTWORK", when = { pressed = true } },
+        },
         label = {},
         row = { { game = HIGHLIGHT, blend = "ADD", alpha = 0.7, when = { hover = true }, inset = { -4, -4, 0, 0 } } },
         button = {
@@ -127,6 +134,13 @@ ns.Theme.Register("classic", {
                 when = { hover = true } },
         },
         headerButton = {},
+        checkbox = { -- the file has room around the box
+            { game = "Interface\\Buttons\\UI-CheckBox-Up", inset = -4 },
+            { game = "Interface\\Buttons\\UI-CheckBox-Highlight", inset = -4, blend = "ADD",
+                when = { hover = true, checkedHover = true } },
+            { game = "Interface\\Buttons\\UI-CheckBox-Check", inset = -4,
+                when = { checked = true, checkedHover = true } },
+        },
     },
     divider = { game = "Interface\\ClassTrainerFrame\\UI-ClassTrainer-HorizontalBar",
         coords = { 0.06, 1, 2 / 64, 11 / 64 }, height = 7, reach = 6 },

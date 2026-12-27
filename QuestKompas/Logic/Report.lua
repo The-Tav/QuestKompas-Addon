@@ -8,6 +8,7 @@ local Report = ns.NewModule("Report")
 Report.ISSUE_UNKNOWN = "unknown"           -- the game offers a quest QuestieDB does not have
 Report.ISSUE_NO_GIVER = "no_giver"         -- QuestieDB has it, but not where it starts
 Report.ISSUE_REJECTED = "rejected"         -- the game offers it, our rules say it is not available
+Report.ISSUE_REFUSED = "refused"           -- QuestieDB says who has it, and they did not
 Report.ISSUE_NO_TURNIN = "no_turnin"       -- in the log, no known place to hand it in
 Report.ISSUE_NO_OBJECTIVE = "no_objective" -- in the log, an objective with no known place
 

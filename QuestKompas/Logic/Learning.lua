@@ -1,6 +1,6 @@
 -- Learns how this player actually plays, so the route's time estimates fit them:
 --   * moving speed: sampled every tick while moving (not on a flight path)
---   * seconds per kill or item: the time between progress steps on a quest objective
+--   * seconds per thing to pick up, and kills per item that creatures carry: from the progress of quest objectives
 --   * seconds from one kill to the next at one place, rests included: what farming is judged by
 --   * XP per kill, against the Classic rule: Forever's own numbers show up here
 -- All are kept as slow moving averages in the account SavedVariables and fed into ns.Route.
@@ -9,22 +9,26 @@ local _, ns = ...
 local Learning = ns.NewModule("Learning")
 
 Learning.ALPHA_SPEED = 0.05
-Learning.ALPHA_UNIT = 0.15
+Learning.ALPHA_UNIT = 0.1
+Learning.ALPHA_DROP = 0.05
 Learning.SPEED_RANGE = { 3, 40 }    -- yards per second worth learning from (walk to fast mount)
 Learning.TAXI_RANGE = { 10, 80 }    -- yards per second on a flight path
 Learning.UNIT_RANGE = { 2, 120 }    -- seconds per unit; longer gaps are breaks, not work
+Learning.DROP_SECONDS = 300         -- so long without the item is a break, or work on something else
+Learning.DROP_RANGE = { 1, 12 }     -- kills per item worth learning from
 Learning.ALPHA_KILL = 0.1
 Learning.KILL_RANGE = { 0.2, 4 }    -- of the Classic XP; outside it, it was a quest or a discovery
 Learning.ALPHA_PACE = 0.05
 Learning.PACE_SECONDS = 120         -- longer than this between two kills is a break
 Learning.PACE_YARDS = 100           -- further than this between two kills is travel
 Learning.TURN_IN_SECONDS = 3        -- XP this soon after a turn-in is the quest's
-Learning.LIMITS = { runSpeed = { 5, 30 }, secondsPerUnit = { 4, 60 },
-    secondsPerKill = { 4, 90 }, flySpeed = { 10, 80 } }
+Learning.LIMITS = { runSpeed = { 5, 30 }, secondsPerThing = { 4, 60 },
+    secondsPerKill = { 4, 90 }, killsPerItem = { 1, 4 }, flySpeed = { 10, 80 } }
 
 local stats
 local lastPosition, lastPositionTime
-local progress = {} -- ["questId:index"] = { fulfilled, time }
+local progress = {} -- ["questId:index"] = { fulfilled, time, kills }
+local kills = 0 -- this session
 
 --- Exponential moving average; the first sample replaces the default.
 function Learning.Ema(current, sample, alpha, samples)
@@ -40,7 +44,8 @@ end
 
 local function apply()
     ns.Route.RUN_SPEED = clamp(stats.runSpeed, Learning.LIMITS.runSpeed)
-    ns.Route.SECONDS_PER_UNIT = clamp(stats.secondsPerUnit, Learning.LIMITS.secondsPerUnit)
+    ns.Route.SECONDS_PER_UNIT = clamp(stats.secondsPerThing, Learning.LIMITS.secondsPerThing)
+    ns.Effort.KILLS_PER_ITEM = clamp(stats.killsPerItem, Learning.LIMITS.killsPerItem)
     ns.Xp.KILL_FACTOR = clamp(stats.killFactor, Learning.KILL_RANGE)
     ns.Farming.SECONDS_PER_KILL = clamp(stats.secondsPerKill, Learning.LIMITS.secondsPerKill)
     ns.Travel.FLY_SPEED = clamp(stats.flySpeed, Learning.LIMITS.flySpeed)
@@ -50,9 +55,13 @@ end
 function Learning.Initialize(saved)
     stats = saved
     stats.runSpeed = stats.runSpeed or ns.Route.RUN_SPEED
-    stats.secondsPerUnit = stats.secondsPerUnit or ns.Route.SECONDS_PER_UNIT
     stats.speedSamples = stats.speedSamples or 0
-    stats.unitSamples = stats.unitSamples or 0
+    -- Up to 1.8.1 this was one number for kills, items and things together, which fitted none of them.
+    stats.secondsPerUnit, stats.unitSamples = nil, nil
+    stats.secondsPerThing = stats.secondsPerThing or ns.Route.SECONDS_PER_UNIT
+    stats.thingSamples = stats.thingSamples or 0
+    stats.killsPerItem = stats.killsPerItem or ns.Effort.KILLS_PER_ITEM
+    stats.dropSamples = stats.dropSamples or 0
     stats.flySpeed = stats.flySpeed or ns.Travel.FLY_SPEED
     stats.flySamples = stats.flySamples or 0
     stats.killFactor = stats.killFactor or 1
@@ -94,10 +103,35 @@ function Learning.SamplePosition(player, now, onTaxi, walked)
     lastPosition, lastPositionTime = player, now
 end
 
+--- Learns from one step forward on an objective.
+---@param kind string "kill" | "drop" | "thing", see ns.Candidates.KindOf
+---@param units number how many more there are
+---@param seconds number since the step before, or since the quest came into the log
+---@param killed number creatures killed in that time
+local function sampleStep(kind, units, seconds, killed)
+    if kind == "thing" then
+        local perUnit = seconds / units
+        if perUnit >= Learning.UNIT_RANGE[1] and perUnit <= Learning.UNIT_RANGE[2] then
+            stats.secondsPerThing = Learning.Ema(stats.secondsPerThing, perUnit, Learning.ALPHA_UNIT,
+                stats.thingSamples)
+            stats.thingSamples = stats.thingSamples + 1
+        end
+    elseif kind == "drop" and seconds <= Learning.DROP_SECONDS then
+        local perItem = killed / units
+        if perItem >= Learning.DROP_RANGE[1] and perItem <= Learning.DROP_RANGE[2] then
+            -- One item says little: starts from the usual number and moves from there.
+            stats.killsPerItem = Learning.Ema(stats.killsPerItem, perItem, Learning.ALPHA_DROP, 1)
+            stats.dropSamples = stats.dropSamples + 1
+        end
+    end
+    apply()
+end
+
 --- Compares the quest log with the last look and learns from objectives that moved forward.
 ---@param active table ns.PlayerState.state.active
 ---@param now number seconds (GetTime)
-function Learning.SampleQuestLog(active, now)
+---@param kindOf fun(questId: number, entry: table, index: number): string? what kind of work it is
+function Learning.SampleQuestLog(active, now, kindOf)
     if not stats then
         return
     end
@@ -109,16 +143,11 @@ function Learning.SampleQuestLog(active, now)
             local fulfilled = objective.numFulfilled or 0
             local last = progress[key]
             if last and fulfilled > last.fulfilled then
-                local perUnit = (now - last.time) / (fulfilled - last.fulfilled)
-                if perUnit >= Learning.UNIT_RANGE[1] and perUnit <= Learning.UNIT_RANGE[2] then
-                    stats.secondsPerUnit = Learning.Ema(stats.secondsPerUnit, perUnit, Learning.ALPHA_UNIT,
-                        stats.unitSamples)
-                    stats.unitSamples = stats.unitSamples + 1
-                    apply()
-                end
+                sampleStep(kindOf(questId, entry, index), fulfilled - last.fulfilled, now - last.time,
+                    kills - last.kills)
             end
             if not last or fulfilled ~= last.fulfilled then
-                progress[key] = { fulfilled = fulfilled, time = now }
+                progress[key] = { fulfilled = fulfilled, time = now, kills = kills }
             end
         end
     end
@@ -171,6 +200,7 @@ end
 function Learning.SampleXp(gained, level, now, restFactor)
     local factor = stats and Learning.KillFactorOf(gained, level, now, restFactor)
     if factor then
+        kills = kills + 1
         stats.killFactor = Learning.Ema(stats.killFactor, factor, Learning.ALPHA_KILL, stats.killSamples)
         stats.killSamples = stats.killSamples + 1
         samplePace(now)
@@ -178,7 +208,7 @@ function Learning.SampleXp(gained, level, now, restFactor)
     end
 end
 
----@return table? stats { runSpeed, secondsPerUnit, speedSamples, unitSamples }
+---@return table? stats { runSpeed, secondsPerThing, killsPerItem, speedSamples, thingSamples, dropSamples, ... }
 function Learning.Stats()
     return stats
 end

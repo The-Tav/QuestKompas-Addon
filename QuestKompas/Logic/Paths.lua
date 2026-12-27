@@ -29,9 +29,11 @@ Paths.MAX_STEP = 45            -- yards between two samples; more is a teleport,
 Paths.MAX_GAP = 3              -- seconds between two samples
 Paths.MAX_CELLS = 120000       -- per account, to keep the SavedVariables file small (about 3 MB)
 Paths.MAX_EXPANSIONS = 6000    -- A* work limit per search
-Paths.LOOKAHEAD = 18           -- yards; the arrow aims at the first path point at least this far
-Paths.CORNER_YARDS = 3         -- ... unless the way bends further than this off the line to it
-Paths.CORNER_REACHED = 6       -- a corner this close is reached: aim past it
+Paths.LOOKAHEAD = 40           -- yards; the arrow aims this far along the way, counted from beside the player ...
+Paths.CORNER_YARDS = 2         -- ... or less far, where the way bends further than this off the line to there
+Paths.CORNER_SHARE = 0.5       -- the same as a share of how far beside the way the player is: there is room
+Paths.NEAR_YARDS = 10          -- but never nearer than this
+Paths.AIM_STEP = 2             -- yards between two places tried
 Paths.DIRECT_YARDS = 25        -- closer than this, just go straight
 Paths.SEARCH_SECONDS = 30      -- a found way is searched again after this long ...
 Paths.STRAY_YARDS = 25         -- ... or when the player is this far off it
@@ -317,39 +319,70 @@ function Paths.Nearest(points, first, from)
     return nearest, nearestDistance
 end
 
---- Whether the way from one point to another stays close to the straight line between them.
-local function straight(points, from, to)
-    local a, b = points[from], points[to]
-    local dx, dy = b.wx - a.wx, b.wy - a.wy
-    local length = sqrt(dx * dx + dy * dy)
-    for index = from + 1, to - 1 do
-        local x, y = points[index].wx - a.wx, points[index].wy - a.wy
-        local off = length > 0 and math.abs(x * dy - y * dx) / length or sqrt(x * x + y * y)
-        if off > Paths.CORNER_YARDS then
-            return false
+--- Where on the way the player is: the nearest place on the two stretches that meet in a point.
+---@param index number of the point nearest to the player
+---@return number wx, number wy, number following index of the point that comes after that place
+---@return number yards from the player to there
+function Paths.Beside(points, index, player)
+    local bestX, bestY, following, nearest = points[index].wx, points[index].wy, index + 1, math.huge
+    for first = math.max(1, index - 1), math.min(index, #points - 1) do
+        local a, b = points[first], points[first + 1]
+        local dx, dy = b.wx - a.wx, b.wy - a.wy
+        local square = dx * dx + dy * dy
+        local t = square > 0 and ((player.wx - a.wx) * dx + (player.wy - a.wy) * dy) / square or 0
+        t = math.min(1, math.max(0, t))
+        local wx, wy = a.wx + dx * t, a.wy + dy * t
+        local distance = Util.Distance(player.wx, player.wy, wx, wy)
+        if distance < nearest then
+            bestX, bestY, following, nearest = wx, wy, first + 1, distance
         end
     end
-    return true
+    return bestX, bestY, following, nearest
 end
 
---- The point of a way to aim at now: LOOKAHEAD yards off, or the corner before that. Aiming past a
---- corner would lead the player off a narrow way, into the wall or the slope beside it.
+--- How far the way leaves the straight line from a place on it to another, further on.
+---@param final number index of the last point of the way before the end of the line
+local function bend(points, first, final, ax, ay, bx, by)
+    local dx, dy = bx - ax, by - ay
+    local length, most = sqrt(dx * dx + dy * dy), 0
+    for index = first, final do
+        local x, y = points[index].wx - ax, points[index].wy - ay
+        most = math.max(most, length > 0 and math.abs(x * dy - y * dx) / length or sqrt(x * x + y * y))
+    end
+    return most
+end
+
+--- The place on a way to aim at now: LOOKAHEAD yards further along it than the player is. Whoever walks beside
+--- the way is led on, and only gradually back to it: aiming at what is nearest would send them straight to the
+--- side. Before a corner it is less far, since aiming past it leads off a narrow way, into the wall or the slope
+--- beside it.
 ---@param index number of the point nearest to the player
----@return table? point nil when the end of the way is closer than that
+---@return table? point { wx, wy } nil when the end of the way is closer than that
+---@return number? following index of the point of the way that comes after it
 function Paths.Aim(points, index, player)
-    local aim
-    for i = index, #points do
-        local point = points[i]
-        local distance = Util.Distance(player.wx, player.wy, point.wx, point.wy)
-        if aim and not straight(points, index, i) then
-            return aim
+    if #points < 2 then
+        return nil
+    end
+    local ax, ay, first, off = Paths.Beside(points, index, player)
+    local wx, wy, walked, aim, following = ax, ay, 0, nil, nil
+    local corner = math.max(Paths.CORNER_YARDS, Paths.CORNER_SHARE * off)
+    for i = first, #points do
+        local dx, dy = points[i].wx - wx, points[i].wy - wy
+        local length = sqrt(dx * dx + dy * dy)
+        local steps = math.max(1, math.ceil(length / Paths.AIM_STEP))
+        for step = 1, steps do
+            local t = step / steps
+            local yards = walked + length * t
+            local x, y = wx + dx * t, wy + dy * t
+            if yards >= Paths.LOOKAHEAD then
+                return { wx = x, wy = y }, i
+            end
+            if aim and yards > Paths.NEAR_YARDS and bend(points, first, i - 1, ax, ay, x, y) > corner then
+                return aim, following
+            end
+            aim, following = { wx = x, wy = y }, i
         end
-        if distance >= Paths.LOOKAHEAD then
-            return point
-        end
-        if distance >= Paths.CORNER_REACHED then
-            aim = point
-        end
+        wx, wy, walked = points[i].wx, points[i].wy, walked + length
     end
 end
 
@@ -389,7 +422,7 @@ function Paths.Ahead(from, to, now)
     end
 end
 
---- Where to aim now: the first point along the way at least LOOKAHEAD yards off, or the target.
+--- Where to aim now: a place further along the way (Paths.Aim), or the target.
 ---@param now number? seconds; without it the way is always searched again
 ---@return table point { continent, wx, wy }, boolean onPath
 function Paths.NextPoint(from, to, now)

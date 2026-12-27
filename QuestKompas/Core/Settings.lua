@@ -31,11 +31,13 @@ local ACCOUNT_DEFAULTS = {
     showPace = true,       -- time to the next level on the XP bar
     levelSummary = true,   -- how the level went, at each level-up
     diaryPoint = nil,      -- { point, relativePoint, x, y } of the diary's window
+    cleanupPoint = nil,    -- ... and of the window for cleaning up the quest log
     dungeonRuns = {},      -- measured time per dungeon run, see Logic/Dungeons.lua
     questItems = true,     -- mark what quests need in the bags, see UI/BagMarks.lua
     questItemGuard = true, -- ... and take it back when it is sold, see Logic/Merchant.lua
     autoSell = false,      -- grey items at a merchant
     autoRepair = false,
+    rewardMarks = true,    -- on what a quest gives, see UI/RewardMarks.lua
     autoAccept = false,    -- see Logic/QuestDialog.lua
     autoTurnIn = false,
     loginMessage = true,   -- version and commands in the chat at login
@@ -44,12 +46,16 @@ local ACCOUNT_DEFAULTS = {
     hideInInstance = true,
     fadeInCombat = true,
     stats = {},            -- learned speed and time per kill, see Logic/Learning.lua
+    people = {},           -- where NPCs were met and what merchants sell, see Data/People.lua
     report = {},           -- data gaps found by /qk rapport, see Logic/Report.lua
     -- Direction arrow on screen (UI/Arrow.lua) and learned paths (Logic/Paths.lua)
     showArrow = true,
     arrowScale = 1,
     arrowPoint = nil,      -- { point, relativePoint, x, y }
+    itemButton = true,     -- beside the arrow: use what the step takes, see UI/StepButtons.lua
+    targetButton = true,   -- ... and target whom it is about
     learnPaths = true,
+    flightHelp = true,     -- a button on the flight master's map, see UI/FlightHelp.lua
     walkMaps = true,       -- ask Shortest Path Forever for the way when installed, see Logic/WalkMaps.lua
     paths = {},
 }
@@ -72,13 +78,18 @@ local CHARACTER_DEFAULTS = {
     dungeon = {}, -- the run the player is on, see Logic/Dungeons.lua
     waypoint = {}, -- the waypoint we set, see UI/Waypoint.lua
     flights = {}, -- the flight points the character has, see Data/FlightPoints.lua
+    refused = {}, -- quests that were not there when the player asked, see Logic/Refused.lua
+    headway = {}, -- how the steps in the quest log go against what was reckoned, see Logic/Headway.lua
+    cleanup = {}, -- whether it was offered, and the quests dropped, see Logic/Cleanup.lua
 }
 
 local account, character
 
 local function applyDefaults(target, defaults)
     for key, value in pairs(defaults) do
-        if target[key] == nil then
+        -- A value of another kind, from a file edited by hand or a broken one, is as good as none.
+        local kind = type(target[key])
+        if kind ~= type(value) and not (type(value) == "number" and tonumber(target[key])) then
             if type(value) == "table" then
                 target[key] = {}
                 applyDefaults(target[key], value)
@@ -170,6 +181,12 @@ end
 function Settings.Hide(questId)
     if character then
         character.hidden[questId] = true
+    end
+end
+
+function Settings.Unhide(questId)
+    if character then
+        character.hidden[questId] = nil
     end
 end
 

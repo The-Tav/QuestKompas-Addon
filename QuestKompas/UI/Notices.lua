@@ -8,7 +8,7 @@
 local _, ns = ...
 local Notices = ns.NewModule("Notices")
 
-local L, Util, Theme = ns.L, ns.Util, ns.Theme
+local L, Util, Theme, Steps = ns.L, ns.Util, ns.Theme, ns.Steps
 local metrics = Theme.metrics
 
 local CLOSE_SPACE = 18
@@ -144,9 +144,18 @@ function Notices.Town(rows)
         if row.npcName then
             tooltip[1] = L.STEP_TALK_TO:format(row.npcName)
         end
+        local note = Steps.Notes(row.entry, Theme.Bright)
+        if note ~= "" then
+            tooltip[#tooltip + 1] = note
+        end
         tooltip[#tooltip + 1] = row.tooltip
+        local right
+        if not row.done then
+            right = ns.Area.Round(row.entry) and L.WALKS_SHORT
+                or L.YARDS:format(Util.FormatNumber(row.entry.distance))
+        end
         notices[index] = { title = row.title, icon = row.kind, done = row.done == true,
-            right = not row.done and L.YARDS:format(Util.FormatNumber(row.entry.distance)) or nil, tooltip = tooltip,
+            right = right, tooltip = tooltip,
             onClick = not row.done and function() ns.Planner.Pin(row.key) end or nil }
     end
     return notices
@@ -158,7 +167,6 @@ Notices.NEARBY_ROWS = 2 -- more quests than this share one row
 ---@param entries table[]? from ns.Nearby.List
 ---@return table[] notices
 function Notices.Nearby(entries)
-    local Steps = ns.Steps
     local notices, names, lines = {}, {}, {}
     local function dismiss()
         for _, entry in ipairs(entries) do
@@ -187,6 +195,22 @@ function Notices.Nearby(entries)
             end }
     end
     return notices
+end
+
+--- The one offer to clean up the quest log.
+---@param count number? from ns.Cleanup.Offer
+---@return table? notice
+function Notices.Cleanup(count)
+    if not count then
+        return nil
+    end
+    return { title = L.CLEANUP_OFFER:format(count), icon = "log", second = L.CLEANUP_OFFER_SECOND,
+        tooltipTitle = L.CLEANUP_TITLE, tooltip = { L.CLEANUP_OFFER_TT }, closable = true,
+        onClick = ns.CleanupFrame.Open,
+        onClose = function()
+            ns.Cleanup.Offered()
+            ns.MainFrame.Refresh()
+        end }
 end
 
 ---@param tip table? from ns.Dungeons.Tip

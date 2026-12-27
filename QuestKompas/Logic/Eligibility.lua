@@ -17,9 +17,13 @@ local SPECIAL_REPEATABLE = 1
 --- [questId] = the quest that follows
 local REPEATABLE_STARTS = { [1641] = 1642, [1645] = 1646 }
 
---- zoneOrSort of the quests that only exist while a world event is on: seasonal, Darkmoon Faire,
---- Lunar Festival, Midsummer. While one is on, the game's own offers (Data/Offers.lua) have them.
-local EVENT_SORTS = { [-22] = true, [-364] = true, [-366] = true, [-369] = true }
+--- zoneOrSort of the quests that only exist while a world event is on: seasonal, Darkmoon Faire, the war
+--- effort for Ahn'Qiraj, Lunar Festival, the Scourge invasion, Midsummer. While one is on, the game's own
+--- offers (Data/Offers.lua) have them.
+local EVENT_SORTS = { [-22] = true, [-364] = true, [-365] = true, [-366] = true, [-368] = true, [-369] = true }
+
+--- Children's Week is filed under "Special" together with quests that are always there. These two start it.
+local EVENT_QUESTS = { [172] = true, [1468] = true }
 
 --- Quests this many levels above the player show red in the game and are not worth taking yet.
 --- They come back by themselves after a level-up (the planner rescans then).
@@ -37,20 +41,11 @@ Eligibility.CLASS_LEVELS = 8
 ---@field completed table<number, boolean>
 ---@field active table<number, boolean>
 ---@field hidden table<number, boolean>?
+---@field unseen table<number, boolean>? quests in the data that are not in the game (ns.Unseen)
+---@field refusedUntil fun(questId: number): number? the level from which to ask again for a quest that nobody had
 ---@field classQuests boolean? keep the player's class quests on offer after they turn grey
 ---@field allClasses number? bitmask of every class
 ---@field exclusiveTo fun(questId: number): number[]? exclusive group of another quest
-
-local function anyIn(list, set)
-    if list then
-        for i = 1, #list do
-            if set[list[i]] then
-                return true
-            end
-        end
-    end
-    return false
-end
 
 --- Whether a quest shows red for the player.
 ---@param record table
@@ -60,6 +55,15 @@ function Eligibility.IsRed(record, playerLevel)
     local fromLevel = ns.Xp.EffectiveLevels(record.questLevel, record.requiredLevel, playerLevel)
         - Eligibility.RED_LEVELS + 1
     return playerLevel < fromLevel, fromLevel
+end
+
+--- Quests this many levels above the player show orange: they can be done, but take longer and cost lives.
+Eligibility.ORANGE_LEVELS = 3
+
+--- The level from which a quest suits the player: when it no longer shows orange.
+---@return number
+function Eligibility.SuitsFrom(record, playerLevel)
+    return ns.Xp.EffectiveLevels(record.questLevel, record.requiredLevel, playerLevel) - Eligibility.ORANGE_LEVELS + 1
 end
 
 local function nonZero(value)
@@ -89,7 +93,7 @@ local function preQuestSingleMet(list, completed)
     if not list or #list == 0 then
         return true
     end
-    return anyIn(list, completed)
+    return Util.AnyIn(list, completed)
 end
 
 --- preQuestGroup: every listed quest must be complete, or a quest exclusive to it must be.
@@ -106,7 +110,7 @@ local function preQuestGroupMet(list, ctx)
             end
         elseif not ctx.completed[id] then
             local alternatives = ctx.exclusiveTo and ctx.exclusiveTo(id)
-            if not anyIn(alternatives, ctx.completed) then
+            if not Util.AnyIn(alternatives, ctx.completed) then
                 return false
             end
         end
@@ -130,6 +134,13 @@ function Eligibility.Check(record, ctx)
     end
     if ctx.hidden and ctx.hidden[questId] then
         return false, "REASON_HIDDEN"
+    end
+    if ctx.unseen and ctx.unseen[questId] then
+        return false, "REASON_UNSEEN"
+    end
+    local askAgain = ctx.refusedUntil and ctx.refusedUntil(questId)
+    if askAgain and ctx.level < askAgain then
+        return false, "REASON_REFUSED", askAgain
     end
     if not Util.MatchesMask(record.requiredRaces, ctx.raceFlag) then
         return false, "REASON_RACE"
@@ -156,7 +167,7 @@ function Eligibility.Check(record, ctx)
     if follower and (ctx.completed[follower] or ctx.active[follower]) then
         return false, "REASON_CHAIN_AHEAD"
     elseif Util.HasFlag(record.specialFlags or 0, SPECIAL_REPEATABLE) and not follower
-        or EVENT_SORTS[record.zoneOrSort] then
+        or EVENT_SORTS[record.zoneOrSort] or EVENT_QUESTS[record.id] then
         return false, "REASON_REPEATABLE"
     end
 
@@ -176,7 +187,7 @@ function Eligibility.Check(record, ctx)
     if nonZero(nextQuest) and (completed[nextQuest] or active[nextQuest]) then
         return false, "REASON_CHAIN_AHEAD"
     end
-    if anyIn(record.exclusiveTo, completed) or anyIn(record.exclusiveTo, active) then
+    if Util.AnyIn(record.exclusiveTo, completed) or Util.AnyIn(record.exclusiveTo, active) then
         return false, "REASON_EXCLUSIVE"
     end
 
@@ -184,7 +195,7 @@ function Eligibility.Check(record, ctx)
     if nonZero(target) and (completed[target] or active[target]) then
         return false, "REASON_BREADCRUMB"
     end
-    if anyIn(record.breadcrumbs, active) then
+    if Util.AnyIn(record.breadcrumbs, active) then
         return false, "REASON_BREADCRUMB"
     end
     if nonZero(record.disabledByQuest) and active[record.disabledByQuest] then
@@ -211,4 +222,29 @@ function Eligibility.Check(record, ctx)
     end
 
     return true
+end
+
+-- What is waited for does not matter for a quest later on, only that the player can get it some day.
+local IGNORED = { preQuestSingle = false, preQuestGroup = false, parentQuest = 0, availableStartingWith = 0 }
+
+--- Whether the player can still get a quest some day: now, or at the level it takes.
+---@param record table quest record from ns.Database.Quest
+---@param ctx EligibilityContext
+---@param atMost number? the highest level that counts
+---@return boolean
+function Eligibility.IsAhead(record, ctx, atMost)
+    local level = math.max(ctx.level, record.requiredLevel or 0,
+        (record.questLevel or 0) - Eligibility.RED_LEVELS + 1)
+    if atMost and level > atMost then
+        return false
+    end
+    local open = setmetatable({}, { __index = function(_, key)
+        local ignored = IGNORED[key]
+        if ignored ~= nil then
+            return ignored
+        end
+        return record[key]
+    end })
+    -- Nor does it matter that its giver did not have it the last time (ns.Refused).
+    return (Eligibility.Check(open, setmetatable({ level = level, refusedUntil = false }, { __index = ctx })))
 end

@@ -14,12 +14,15 @@ local QUEST_FIELDS = {
     "exclusiveTo", "nextQuestInChain", "parentQuest", "breadcrumbForQuestId", "breadcrumbs",
     "disabledByQuest", "availableUntilCompleted", "availableStartingWith", "requiredSkill",
     "requiredMinRep", "requiredSpell", "requiredSpecialization", "requiredMaxLevel",
-    "specialFlags", "extraObjectives", "requiredRanks", "childQuests", "zoneOrSort",
+    "specialFlags", "extraObjectives", "requiredRanks", "childQuests", "zoneOrSort", "objectivesText",
 }
 
 local questCache = {}
 local nameCache = { Npc = {}, Object = {}, Item = {} }
 local xpTable
+local dropLists        -- { usual, looted, corrections }: QuestieDB's drop chances
+local dropCache = {}   -- [itemId] = { [npcId] = chance }
+local sourceCache = {} -- [itemId] = { npcIds?, objectIds? }
 
 local function lib()
     return ns.LibQuestieDB
@@ -35,7 +38,9 @@ function Database.InvalidateCache()
     for _, cache in pairs(nameCache) do
         wipe(cache)
     end
-    xpTable = nil
+    xpTable, dropLists = nil, nil
+    wipe(dropCache)
+    wipe(sourceCache)
 end
 
 ---@return number[] ascending quest ids, shared and read-only
@@ -100,6 +105,29 @@ function Database.QuestNpcs(questId)
     return npcIds
 end
 
+local LINK_FIELDS = { "nextQuestInChain", "childQuests", "preQuestSingle", "preQuestGroup", "parentQuest" }
+
+--- The quests a quest is tied to. Not cached: every quest is asked once, see Logic/Chains.lua.
+---@return number[] opens the ones it says come after it
+---@return number[] waitsFor the ones it says come before it, or have to be in the log
+function Database.QuestLinks(questId)
+    local values = lib().Quest.GetAll(questId, LINK_FIELDS) or {}
+    local opens, waitsFor = {}, {}
+    local function add(list, value)
+        for _, id in ipairs(type(value) == "table" and value or { value or 0 }) do
+            if id ~= 0 then
+                list[#list + 1] = math.abs(id) -- negative means "this exact quest", see ns.Eligibility
+            end
+        end
+    end
+    add(opens, values[1])
+    add(opens, values[2])
+    add(waitsFor, values[3])
+    add(waitsFor, values[4])
+    add(waitsFor, values[5])
+    return opens, waitsFor
+end
+
 local function cachedName(entity, id)
     local cache = nameCache[entity]
     local name = cache[id]
@@ -112,6 +140,42 @@ end
 
 function Database.NpcName(npcId)
     return cachedName("Npc", npcId)
+end
+
+local SIDES = { Alliance = "A", Horde = "H" }
+
+--- Whether an NPC belongs to the other side and has nothing to say to the player.
+---@param faction string? the player's, "Alliance" | "Horde"
+---@return boolean
+function Database.IsEnemy(npcId, faction)
+    local friendly, own = lib().Npc.friendlyToFaction(npcId), SIDES[faction]
+    return own ~= nil and friendly ~= nil and friendly ~= "" and friendly:find(own, 1, true) == nil
+end
+
+local QUEST_GIVER = 2 -- npcFlags
+
+--- Whether an NPC is there to be talked to: one of the player's own side, or a neutral one who has quests.
+--- About those that are new in Forever, QuestieDB only knows that they are friendly.
+---@param faction string? the player's, "Alliance" | "Horde"
+---@return boolean
+function Database.IsFriend(npcId, faction)
+    local npc, own = lib().Npc, SIDES[faction]
+    local friendly = npc.friendlyToFaction(npcId)
+    if friendly ~= "AH" then
+        return own ~= nil and friendly == own
+    end
+    local flags = npc.npcFlags(npcId) or 0
+    return ns.Util.HasFlag(flags, QUEST_GIVER) or flags == 0 and (npc.factionID(npcId) or 0) == 0
+end
+
+--- Whether an NPC is one of the player's own side, whom nobody can attack: a miner of Nethergarde for the Alliance.
+--- The creatures that are new in Forever are all said to be friends of the side whose zone they are in, also those
+--- to kill, and are known by having no faction of their own.
+---@param faction string? the player's, "Alliance" | "Horde"
+---@return boolean
+function Database.IsOwnSide(npcId, faction)
+    local npc, own = lib().Npc, SIDES[faction]
+    return own ~= nil and npc.friendlyToFaction(npcId) == own and (npc.factionID(npcId) or 0) ~= 0
 end
 
 function Database.ObjectName(objectId)
@@ -127,6 +191,12 @@ function Database.NpcSpawns(npcId)
     return lib().Npc.spawns(npcId)
 end
 
+---@return table<number, number[][][]>? paths the ways an NPC walks, grouped by AreaID, coordinates 0-100
+function Database.NpcWaypoints(npcId)
+    local waypoints = lib().Npc.waypoints
+    return waypoints and waypoints(npcId)
+end
+
 local ELITE_RANKS = { [1] = true, [2] = true, [3] = true } -- elite, rare elite, boss
 
 ---@return boolean
@@ -134,6 +204,8 @@ function Database.NpcIsElite(npcId)
     local npc = lib().Npc
     return npc.rank ~= nil and ELITE_RANKS[npc.rank(npcId)] == true
 end
+
+local WIDEST_RANGE = 6 -- levels
 
 --- Middle of the creature's level range, nil when unknown.
 ---@return number?
@@ -144,7 +216,8 @@ function Database.NpcLevel(npcId)
     if low <= 0 then
         return high > 0 and high or nil
     end
-    return high > low and (low + high) / 2 or low
+    -- Beasts that hunters tame have also been seen as somebody's pet, at any level up to 60. Echeyakee is 16.
+    return high > low and high - low <= WIDEST_RANGE and (low + high) / 2 or low
 end
 
 -- Faction templates of animals and the like that both factions' data calls friendly, because they
@@ -268,10 +341,124 @@ function Database.ObjectSpawns(objectId)
     return lib().Object.spawns(objectId)
 end
 
+--- The lines of an item in one of QuestieDB's lists of drop chances: { [npcId] = percent }. The lists are text, half
+--- a megabyte of Lua source, so only those lines are read.
+local function dropLines(text, itemId)
+    local lines = {}
+    local _, from = (text or ""):find("[" .. itemId .. "] = {", 1, true)
+    local to = from and text:find("}", from, true)
+    for npcId, percent in (to and text:sub(from, to) or ""):gmatch("%[(%d+)%] = ([%d%.]+)") do
+        lines[tonumber(npcId)] = tonumber(percent)
+    end
+    return lines
+end
+
+--- About what is believed of a creature that nobody knows the chance for (see Effort.KILLS_PER_ITEM).
+Database.USUAL_CHANCE = 0.6
+
+--- What is only ever found inside one other thing is to be had where that thing is: Tallonkai's Jewel is in the
+--- Gnarlpine Necklace, and the necklace is what Ferocitas has on her.
+---@return number itemId the one to look for: that other thing, or else the item itself
+local function looksLike(itemId)
+    local item = lib().Item
+    local function lies(id)
+        local npcIds, objectIds = item.npcDrops(id), item.objectDrops(id)
+        return npcIds and npcIds[1] ~= nil or objectIds and objectIds[1] ~= nil or false
+    end
+    local holders = item.itemDrops and not lies(itemId) and item.itemDrops(itemId) or {}
+    return #holders == 1 and lies(holders[1]) and holders[1] or itemId
+end
+
+--- How often each creature has an item with it. QuestieDB has corrections of its own, and those hold. Else it is
+--- what emulators of the game use, or what players have looted when that is more. Among those players are the many
+--- who did not have the quest and so never saw the item: their number can be far too low, but hardly too high.
+---@return table<number, number> chances [npcId] = above 0, up to 1; empty when nobody knows
+function Database.DropChances(itemId)
+    local chances = dropCache[itemId]
+    if chances then
+        return chances
+    end
+    local wanted = itemId
+    itemId = looksLike(itemId)
+    if not dropLists then
+        local get = lib().Support and lib().Support.Get or function() end
+        local lists, corrections = get("QuestieClassicItemDrops") or {}, get("QuestieItemDropCorrections") or {}
+        dropLists = { usual = lists.cmangosData, looted = lists.wowheadData, corrections = corrections.Era or {} }
+    end
+    chances = dropLines(dropLists.usual, itemId)
+    local looted = dropLines(dropLists.looted, itemId)
+    for npcId, percent in pairs(looted) do
+        local usual = chances[npcId] or 0
+        if percent > (usual > 0 and usual or Database.USUAL_CHANCE * 100) then
+            chances[npcId] = percent
+        end
+    end
+    for npcId, percent in pairs(dropLists.corrections[itemId] or {}) do
+        -- Below 0 is not a number, but says that the players are right.
+        chances[npcId] = percent >= 0 and percent or looted[npcId] or chances[npcId]
+    end
+    for npcId, percent in pairs(chances) do
+        chances[npcId] = percent > 0 and math.min(1, percent / 100) or nil
+    end
+    dropCache[wanted] = chances
+    return chances
+end
+
+--- Creatures that have an item this much less often than another are not where to look for it.
+Database.RARE_SHARE = 0.1
+
+--- Where an item is found. The player's own side only counts when nobody else has it.
 ---@return number[]? npcIds, number[]? objectIds
 function Database.ItemSources(itemId)
-    local item = lib().Item
-    return item.npcDrops(itemId), item.objectDrops(itemId)
+    local sources = sourceCache[itemId]
+    if not sources then
+        local item, sought = lib().Item, looksLike(itemId)
+        local droppers, chances, most, npcIds = item.npcDrops(sought), Database.DropChances(itemId), 0, nil
+        for _, npcId in ipairs(droppers or {}) do
+            most = math.max(most, chances[npcId] or 0)
+        end
+        local objectIds, faction, own = item.objectDrops(sought), ns.PlayerState.state.faction, nil
+        for _, npcId in ipairs(droppers or {}) do
+            if (chances[npcId] or 1) >= most * Database.RARE_SHARE then
+                if Database.IsOwnSide(npcId, faction) then
+                    own = own or {}
+                    own[#own + 1] = npcId
+                else
+                    npcIds = npcIds or {}
+                    npcIds[#npcIds + 1] = npcId
+                end
+            end
+        end
+        if not (npcIds or objectIds and objectIds[1]) then
+            npcIds = own -- they hand it over
+        end
+        sources = { npcIds, objectIds }
+        sourceCache[itemId] = sources
+    end
+    return sources[1], sources[2]
+end
+
+-- Lhara trades at the Darkmoon Faire, which is only there now and then.
+local SOMETIMES = { [14846] = true }
+
+--- When no more kinds of creatures and things than this have something that is for sale, it is for the counter:
+--- a dungeon boss likes Rhapsody Malt too. What more of them have is found on the way.
+Database.FEW_SOURCES = 4
+
+--- Who sells something that is not easily found.
+---@return number[]? npcIds
+function Database.ItemVendors(itemId)
+    local item, sellers = lib().Item, nil
+    local npcIds, objectIds = Database.ItemSources(itemId)
+    if item.vendors and #(npcIds or {}) + #(objectIds or {}) <= Database.FEW_SOURCES then
+        for _, npcId in ipairs(item.vendors(itemId) or {}) do
+            if not SOMETIMES[npcId] then
+                sellers = sellers or {}
+                sellers[#sellers + 1] = npcId
+            end
+        end
+    end
+    return sellers
 end
 
 --- The items a quest needs. Cheap: called for every quest, without building full records.
@@ -287,6 +474,14 @@ function Database.QuestItems(questId)
     end
     local startedBy = quest.startedBy and quest.startedBy(questId)
     return wanted, quest.requiredSourceItems and quest.requiredSourceItems(questId) or nil, startedBy and startedBy[3]
+end
+
+--- What the quest giver hands over with the quest: a letter, a tool, a vessel to fill.
+---@return number? itemId
+function Database.QuestHandedItem(questId)
+    local handed = lib().Quest.sourceItemId
+    local itemId = handed and handed(questId) or 0
+    return itemId > 0 and itemId or nil
 end
 
 local PARTY_ACCEPT = 2 -- questFlags: the whole party is asked, because it begins at once
@@ -309,6 +504,14 @@ function Database.QuestXP(questId)
     if row then
         return row[1], row[2]
     end
+end
+
+--- Whether QuestieDB knows what quests pay at all. When it does, one without a row pays nothing: the rows are
+--- Classic's and those of the quests that players of Forever have handed in.
+---@return boolean
+function Database.KnowsQuestXP()
+    Database.QuestXP(0)
+    return xpTable and next(xpTable) ~= nil or false
 end
 
 --- Raw zone support data (Lua source strings, see Data\Zones.lua).

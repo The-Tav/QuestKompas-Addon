@@ -17,7 +17,7 @@ local Updates = ns.NewModule("Updates")
 local L = ns.L
 
 Updates.PREFIX = "QuestKompasV"
-Updates.ADDRESS = "github.com/The-Tav/QuestKompas-Addon"
+Updates.ADDRESS = "curseforge.com/wow/addons/questkompas"
 Updates.LOGIN_SECONDS = 10    -- let the login settle before saying anything
 Updates.ANSWER_SECONDS = 3    -- the first moment for an answer ...
 Updates.SPREAD_SECONDS = 9    -- ... and how far they are spread, so not all speak at once

@@ -3,6 +3,7 @@
 -- and shades over yellow to red as you turn away. When there is nowhere to point (you are there, on
 -- a flight, or meant to use the Hearthstone) an icon takes its place. For a quest whose creatures are
 -- all over a camp, there is the whole camp (Logic/Area.lua): the arrow lets go and says what is left.
+-- For somebody who walks around it leads along their round until the player has found them.
 --
 -- The arrow is a solid one seen a little from above. The game cannot turn such a thing, so
 -- Media/Arrow.tga holds it drawn at FRAMES directions, and the nearest one is shown.
@@ -13,10 +14,13 @@ local Arrow = ns.NewModule("Arrow")
 local L, Theme, Steps, Util = ns.L, ns.Theme, ns.Steps, ns.Util
 
 Arrow.UPDATE_SECONDS = 0.05
-Arrow.PATH_SECONDS = 1      -- how often the way along learned paths is searched again
+Arrow.PATH_SECONDS = 0.2    -- how often it looks where on the way the player is
 Arrow.ARRIVED_YARDS = 8
+Arrow.TALK_YARDS = 5        -- the same for somebody to talk to: only here does it work
+Arrow.FLOOR_YARDS = 25      -- so much further to walk than it looks: the place is on another floor
 Arrow.WIDTH, Arrow.HEIGHT = 80, 60 -- of the arrow on screen
-Arrow.SWING = 14             -- how fast it swings to a new direction
+Arrow.SWING = 14             -- how fast it swings when the player turns ...
+Arrow.CALM = 3               -- ... and, much slower, when the way itself turns
 Arrow.FRAMES = 108           -- directions on the sheet, counter-clockwise from straight ahead
 
 -- The sheet, as in scripts/make_art.py: how many stand side by side, and the size of each in shares.
@@ -29,10 +33,13 @@ local ON, OFF, AWAY = { 0.20, 0.95, 0.15 }, { 1, 0.85, 0.05 }, { 1, 0.15, 0.10 }
 local frame
 local target          -- ranked entry the arrow points to
 local aim             -- point to aim at now
-local lead            -- where to look next in an area that seems empty, nil otherwise
+local lead            -- where to look next: in an area that seems empty, or for somebody who walks around
 local walkLeft        -- yards left along the walking route, nil when the arrow does not follow one
 local pathSearchedAt = -math.huge
 local elapsed = 0
+local course          -- the bearing shown, on its way to that of the aim; nil for a new start
+local courseAt = 0
+local courseTo        -- the place it is for
 local inCombat = false
 
 --- Angle to turn the arrow texture: the target's bearing relative to where the player faces,
@@ -50,9 +57,9 @@ end
 ---@return table color
 function Arrow.ColorFor(rotation)
     local off = math.deg(math.abs(rotation))
-    local from, to, t = ON, OFF, (off - 15) / 40
+    local from, to, t = ON, OFF, (off - 25) / 40
     if t > 1 then
-        from, to, t = OFF, AWAY, (off - 55) / 50
+        from, to, t = OFF, AWAY, (off - 65) / 50
     end
     t = math.min(1, math.max(0, t))
     return { from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t, from[3] + (to[3] - from[3]) * t }
@@ -99,7 +106,7 @@ end
 --- Shows an icon instead of the arrow, or nothing at all.
 local function showIcon(icon)
     frame.arrow:Hide()
-    frame.rotation = nil
+    frame.rotation, course = nil, nil
     frame.icon:SetShown(icon ~= nil)
     if icon then
         Theme.SetIcon(frame.icon, icon)
@@ -112,13 +119,37 @@ local function setText(distance, info)
 end
 
 --- The player is where the step is done: what is left to do there instead of a direction.
-local function showArea(action)
+---@param who string? the one to find here
+local function showArea(action, who)
     showIcon(action.kind)
-    if action.kind == "farm" then
+    if who then
+        setText(L.ARROW_AREA, who)
+    elseif action.kind == "farm" then
         setText(L.ARROW_FARM, action.toLevel and L.ARROW_FARM_LEVEL:format(action.toLevel))
     else
         setText(L.ARROW_AREA, action.detail)
     end
+end
+
+--- How close the player has to be to a place for the arrow to let go.
+local function reachOf(point)
+    local isTalk = point.npcId and target and not ns.Together.IndexOf(target.action)
+    return isTalk and Arrow.TALK_YARDS or Arrow.ARRIVED_YARDS
+end
+
+--- Lets the bearing shown follow the one to the aim, without haste: a bend in the way, or a few steps beside it,
+--- is no reason for the arrow to jump. Another place to go to is.
+---@return number bearing
+local function steady(bearing, point, now)
+    if courseTo and (courseTo.wx ~= point.wx or courseTo.wy ~= point.wy) then
+        course = nil
+    end
+    courseTo = point
+    if course then
+        course = course + Arrow.Rotation(bearing, course) * (1 - math.exp(-(now - courseAt) * Arrow.CALM))
+    end
+    course, courseAt = course or bearing, now
+    return course
 end
 
 --- Turns the arrow a bit further towards where it should be.
@@ -163,12 +194,13 @@ local function update()
         return
     end
 
-    local now = GetTime()
+    local now, who = GetTime(), nil
     if not corpse and not via then
-        local here, spot = ns.Area.Look(target, player, now)
+        local here, spot
+        here, spot, who = ns.Area.Look(target, player, now)
         if here and not spot then
             aim, lead = nil, nil -- a new search when the player leaves
-            showArea(target.action)
+            showArea(target.action, who)
             return
         end
         if spot ~= lead then
@@ -191,8 +223,8 @@ local function update()
     end
 
     local distance = Util.Distance(player.wx, player.wy, point.wx, point.wy)
-    if distance <= Arrow.ARRIVED_YARDS then
-        showIcon(via and Theme.RideIcon(how) or target and target.action.kind or "done")
+    if distance <= reachOf(point) and (not walkLeft or walkLeft <= distance + Arrow.FLOOR_YARDS) then
+        showIcon(via and Theme.RideIcon(ns.Travel.FirstOf(how)) or target and target.action.kind or "done")
         setText(via and Steps.Travel(how) or L.ARROW_ARRIVED)
         return
     end
@@ -212,9 +244,10 @@ local function update()
     if corpse then
         info = L.ARROW_CORPSE
     elseif via then
-        info = how.transport and L.ARROW_TO_TRANSPORT:format(L["TRANSPORT_" .. how.transport]) or L.ARROW_TO_FLIGHT
+        local ride = ns.Travel.FirstOf(how).transport
+        info = ride and L.ARROW_TO_TRANSPORT:format(L["TRANSPORT_" .. ride]) or L.ARROW_TO_FLIGHT
     elseif lead then
-        info = L.ARROW_TO_MORE
+        info = who and L.ARROW_WALKS:format(who) or L.ARROW_TO_MORE
     elseif walkLeft and ns.WalkMaps.Gap(point) then
         info = L.ARROW_GAP:format(math.floor(ns.WalkMaps.Gap(point) + 0.5))
     end
@@ -226,7 +259,7 @@ local function update()
         showIcon() -- the game hides facing in some places
         return
     end
-    frame.rotation = Arrow.Rotation(bearing, facing)
+    frame.rotation = Arrow.Rotation(steady(bearing, point, now), facing)
     frame.icon:Hide()
     local color = Arrow.ColorFor(frame.rotation)
     frame.arrow:SetVertexColor(color[1], color[2], color[3])
@@ -298,7 +331,7 @@ function Arrow.SetTarget(entry)
     local oldKey = target and target.action.key
     target = entry
     if not entry or entry.action.key ~= oldKey then
-        aim, pathSearchedAt = nil, -math.huge
+        aim, course, pathSearchedAt = nil, nil, -math.huge
     end
     if frame then
         if entry then

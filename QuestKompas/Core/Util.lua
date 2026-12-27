@@ -5,6 +5,11 @@ local Util = ns.NewModule("Util")
 
 local floor, sqrt = math.floor, math.sqrt
 
+--- Whether an id from QuestieDB points at something: it reads 0 for none.
+function Util.IsSet(id)
+    return id ~= nil and id ~= 0
+end
+
 --- Tests one flag in a bitmask with arithmetic instead of bit.band.
 --- QuestieDB race masks exceed 32 bits (Skyborne uses bits 32 and 33), where bit.band breaks.
 ---@param mask number
@@ -41,6 +46,20 @@ function Util.ToSet(list)
         end
     end
     return set
+end
+
+---@param list table?
+---@param set table<any, any>
+---@return boolean any whether something in the list is in the set
+function Util.AnyIn(list, set)
+    if list then
+        for i = 1, #list do
+            if set[list[i]] then
+                return true
+            end
+        end
+    end
+    return false
 end
 
 ---@return number
@@ -104,6 +123,24 @@ function Util.Count(t)
         end
     end
     return n
+end
+
+--- Whether the game keeps a value to itself: then it cannot be compared or looked into.
+---@return boolean
+function Util.IsSecret(value)
+    return issecretvalue ~= nil and issecretvalue(value) == true
+end
+
+--- Which NPC a unit is; nil for players, things and nobody.
+---@param unit string e.g. "target", or "npc" for the one the player talks to
+---@return number? npcId
+function Util.NpcId(unit)
+    local guid = UnitGUID and UnitGUID(unit)
+    if not guid or Util.IsSecret(guid) then
+        return nil
+    end
+    local kind, _, _, _, _, id = strsplit("-", guid)
+    return (kind == "Creature" or kind == "Vehicle") and tonumber(id) or nil
 end
 
 --- Puts a key in a binary heap, a list of { cost, key } that gives the cheapest one back first.

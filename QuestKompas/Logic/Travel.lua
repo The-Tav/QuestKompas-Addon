@@ -1,6 +1,6 @@
 -- Travel time between two points: on foot, or by flight path when the player knows a flight
--- point near both ends and that is faster. Pure: the flight points come in as a list, so the
--- tests can check it without a game client.
+-- point near both ends and that is faster. The walk is the straight line where nothing better is known
+-- (ns.Detours). Pure: the flight points come in as a list, so the tests can check it without a game client.
 --
 -- Flight paths in the game bend through other flight points, so the straight line is scaled by
 -- PATH_FACTOR. The flight speed is learned (ns.Learning) and starts from an estimate.
@@ -14,6 +14,9 @@ Travel.PATH_FACTOR = 1.25
 Travel.OVERHEAD = 20 -- seconds: talk to the flight master, take off, land
 Travel.FLY_SPEED = 25 -- yards per second until measured
 Travel.HEARTH_SECONDS = 25 -- cast and loading screen
+--- So much the Hearthstone has to save: it rests for an hour afterwards. The XP is the same without this (measured on
+--- 83 characters), but it is used half as often, and it is there when the player wants it.
+Travel.HEARTH_GAIN = 120
 -- Boats, zeppelins and the tram (Data/Transports.lua). Timings marked unsure there are not used;
 -- these estimates stand in for them.
 Travel.TRANSPORT_RIDE = 120       -- seconds aboard per leg
@@ -103,11 +106,12 @@ end
 ---@param hearth table? { point, from, name }: the Hearthstone, usable from `from` only (once)
 ---@param edges table[]? transport connections from Travel.TransportEdges
 ---@return fun(a: table, b: table): number, table? seconds, and how: { from, to } (flight path),
----        { hearth, name } or { transport = kind, from, to } (boat, zeppelin, tram)
+---        { hearth, name } or { transport = kind, from, to, before = flight path to the dock? } (boat, zeppelin, tram)
+---@return fun(point: table) forget: nobody will ask about this point again, such as where the player was
 function Travel.New(nodes, runSpeed, flySpeed, hearth, edges)
     flySpeed = flySpeed or Travel.FLY_SPEED
-    -- Planning asks for the same pairs thousands of times. The caches live as long as this
-    -- function, one plan, so they need no weak keys (which make garbage collection stutter).
+    -- Planning asks for the same pairs thousands of times. The caches live as long as this function, so points
+    -- that come and go have to be forgotten (weak keys would make garbage collection stutter).
     local nearestCache, flights = {}, {}
 
     local function nearestNode(point)
@@ -119,7 +123,7 @@ function Travel.New(nodes, runSpeed, flySpeed, hearth, edges)
         for i = 1, #nodes do
             local node = nodes[i]
             if Travel.SameLand(node, point) then
-                local distance = Util.Distance(node.wx, node.wy, point.wx, point.wy)
+                local distance = ns.Detours.Yards(point, node)
                 if not bestDistance or distance < bestDistance then
                     best, bestDistance = node, distance
                 end
@@ -147,7 +151,7 @@ function Travel.New(nodes, runSpeed, flySpeed, hearth, edges)
         if a.continent ~= b.continent then
             return math.huge
         end
-        local walk = Travel.SameLand(a, b) and Util.Distance(a.wx, a.wy, b.wx, b.wy) / runSpeed or math.huge
+        local walk = Travel.SameLand(a, b) and ns.Detours.Yards(a, b) / runSpeed or math.huge
         if walk <= Travel.OVERHEAD * 2 or #nodes < 2 then
             return walk
         end
@@ -180,9 +184,10 @@ function Travel.New(nodes, runSpeed, flySpeed, hearth, edges)
         for i = 1, #edges do
             local edge = edges[i]
             if edge.from.continent == a.continent and edge.to.continent == b.continent then
-                local seconds = direct(a, edge.from) + edge.seconds + direct(edge.to, b)
+                local toDock, flight = direct(a, edge.from)
+                local seconds = toDock + edge.seconds + direct(edge.to, b)
                 if seconds < best then
-                    best, how = seconds, { transport = edge.kind, from = edge.from, to = edge.to }
+                    best, how = seconds, { transport = edge.kind, from = edge.from, to = edge.to, before = flight }
                 end
             end
         end
@@ -190,7 +195,7 @@ function Travel.New(nodes, runSpeed, flySpeed, hearth, edges)
         return best, how
     end
 
-    return function(a, b)
+    local function between(a, b)
         local seconds, flight = direct(a, b)
         if edges and #edges > 0 and seconds >= Travel.TRANSPORT_MIN_SECONDS then
             local byBoat, how = viaTransport(a, b)
@@ -198,12 +203,33 @@ function Travel.New(nodes, runSpeed, flySpeed, hearth, edges)
                 seconds, flight = byBoat, how
             end
         end
-        if hearth and a == hearth.from then
-            local viaHearth = Travel.HEARTH_SECONDS + direct(hearth.point, b)
-            if viaHearth < seconds then
+        return seconds, flight
+    end
+    local function forget(point)
+        nearestCache[point], transportCache[point] = nil, nil
+    end
+    return hearth and Travel.WithHearth(between, hearth) or between, forget
+end
+
+--- What the player takes first: the flight path to the dock when there is one before the boat.
+---@param how table? from Travel.New
+---@return table?
+function Travel.FirstOf(how)
+    return how and how.before or how
+end
+
+--- The same ways to travel, with the Hearthstone on top.
+---@param between fun(a: table, b: table): number, table? from Travel.New
+---@param hearth table see Travel.New
+function Travel.WithHearth(between, hearth)
+    return function(a, b)
+        local seconds, how = between(a, b)
+        if a == hearth.from then
+            local viaHearth = Travel.HEARTH_SECONDS + between(hearth.point, b)
+            if viaHearth + Travel.HEARTH_GAIN < seconds then
                 return viaHearth, { hearth = hearth.point, name = hearth.name }
             end
         end
-        return seconds, flight
+        return seconds, how
     end
 end

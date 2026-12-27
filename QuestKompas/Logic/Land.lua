@@ -6,8 +6,9 @@
 -- judge a route (Logic/Slopes.lua) or a place (Logic/Ledges.lua) is read from the map here.
 --
 -- The map is not part of that API and may change with any version. So only the format this file knows
--- is read, everything about it stays in this file, and without it the callers do without. Nothing of
--- it is stored or shipped with QuestKompas.
+-- is read, everything about it stays in this file, and without it the callers do without. A job that
+-- comes to a tile it cannot read ends there: a tile that is taken for empty would look like a wall to
+-- walk round. Nothing of the map is stored or shipped with QuestKompas.
 --
 -- Unpacking a tile takes a few milliseconds, so the work runs as jobs, one at a time and a little per
 -- frame.
@@ -29,11 +30,12 @@ Land.DY = { 0, 0, 1, -1, 1, -1, 1, -1 }
 Land.BIT = { 1, 2, 4, 8, 16, 32, 64, 128 }
 
 local TILE_YARDS = 1600 / 3    -- a map tile, the unit the walking map is stored in
+local UNREADABLE = "unreadable" -- a tile that is there, but not in a form known here
 
 local queue = {}     -- jobs under way, one at a time
 local worker         -- frame that runs them
 local deadline = 0
-local clusters = {}  -- [continent] = { [key] = tile, or false when it cannot be read }
+local clusters = {}  -- [continent] = { [key] = tile, UNREADABLE, or false when there is none }
 
 --- Inside a job: lets the game draw a frame when this one's share of time is spent.
 function Land.Pause()
@@ -63,9 +65,11 @@ function Land.For(continent)
         west = data.cx0 * TILE_YARDS, south = data.cy0 * TILE_YARDS, row = data.ny * data.cells }
 end
 
--- Reading a tile. Everything in it is a row of numbers from 0 to 63, each written as one letter.
+-- Reading a tile. Everything in it is a row of numbers from 0 to 63, each written as one letter, but for
+-- the floors: since the end of 2026 most of what is known about them stands in columns of plain bytes.
 
 local DIGIT = {}
+local COLON = (":"):byte()
 do
     local letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     for index = 1, #letters do
@@ -152,31 +156,53 @@ local function readHeights(s, cells, side, zstep)
     return heights
 end
 
---- Takes the cells with more surfaces into account. On a hillside the map often cuts one cell into
---- pieces at different heights: then the middle of them says best how high the ground is. Surfaces
---- further apart are floors, as at a bridge, a cave or a house, and which one a route uses is unknown.
----@return table<number, boolean> layered the cells with floors
----@return table<number, number> decks heights of dry surfaces that are not the cell's first one
-local function readFloors(s, heights)
-    local sums, counts, layered, decks = {}, {}, {}, {}
-    local cell, pos = 0, 4
-    for _ = 1, tripleAt(s, 1) do
+--- The surfaces a tile has besides the first one of each cell, in the order of the cells. Either each has
+--- its numbers together, or, after a colon and how many there are, first come what they all are, then the
+--- low and the high half of how much higher each is than the one before, four columns in all, and then
+--- the cells.
+---@return fun(): number?, number?, number? next the cell's index, what the surface is, its height in yards
+local function floorsOf(s)
+    local columns = s:byte(1) == COLON
+    local count, n, cell, height = tripleAt(s, columns and 2 or 1), 0, 0, 0
+    local pos = columns and 5 + 4 * count or 4
+    return function()
+        n = n + 1
+        if n > count then
+            return nil
+        end
         local step = DIGIT[s:byte(pos)]
         pos = pos + 1
         if step == 63 then
             step, pos = 63 + tripleAt(s, pos), pos + 3
         end
         cell = cell + step
-        local index, kind, height = cell + 1, DIGIT[s:byte(pos)], pairAt(s, pos + 1) - 2048
+        if columns then
+            height = (height + s:byte(4 + n + count) + 256 * s:byte(4 + n + 2 * count)) % 4096
+            return cell + 1, s:byte(4 + n), height - 2048
+        end
+        pos = pos + 5
+        return cell + 1, DIGIT[s:byte(pos - 5)], pairAt(s, pos - 4) - 2048
+    end
+end
+
+--- Takes the cells with more surfaces into account. On a hillside the map often cuts one cell into
+--- pieces at different heights: then the middle of them says best how high the ground is. Surfaces
+--- further apart are floors, as at a bridge, a cave or a house, and which one a route uses is unknown.
+---@return table<number, boolean> layered the cells with floors
+---@return table<number, number[]> decks heights of the dry surfaces that are not the cell's first one, and
+---        that one as it was before it was evened out, as `first`
+local function readFloors(s, heights)
+    local sums, counts, layered, decks = {}, {}, {}, {}
+    for index, kind, height in floorsOf(s) do
         local base = heights[index]
         if not base or math.abs(height - base) > Land.FLOOR_YARDS then
             layered[index] = true
         end
         if kind ~= Land.WATER then
-            decks[index] = height
+            decks[index] = decks[index] or { first = base }
+            table.insert(decks[index], height)
         end
         sums[index], counts[index] = (sums[index] or base or 0) + height, (counts[index] or 1) + 1
-        pos = pos + 5
     end
     for index, sum in pairs(sums) do
         if heights[index] and not layered[index] then
@@ -199,7 +225,7 @@ local function loadTile(land, key)
             end
             return { cells = cells, heights = heights, layered = layered, decks = decks, steepness = {} }
         end)
-        tile = ok and result or false
+        tile = ok and result or UNREADABLE
         if not ok then
             Util.Debug("Walking map tile unreadable: " .. tostring(result))
         end
@@ -221,6 +247,9 @@ local function tileAt(land, gx, gy)
     if tile == nil then
         tile = loadTile(land, key)
     end
+    if tile == UNREADABLE then
+        error("a tile cannot be read", 0) -- the job ends here, see Land.Run
+    end
     if tile then
         return tile, (gx - cx * side) * side + gy - cy * side + 1
     end
@@ -230,7 +259,7 @@ end
 ---@return number code what it is * 256 + a bit for each direction one can walk on in
 ---@return number? height
 ---@return boolean? layered whether there are more floors, so that the height may be another one's
----@return number? deck height of dry ground above or below the first surface
+---@return number[]? decks heights of dry ground above or below the first surface, see readFloors
 function Land.Cell(land, gx, gy)
     local tile, index = tileAt(land, gx, gy)
     if not tile then
@@ -280,8 +309,20 @@ end
 --- The height of the dry ground in a cell, on a bridge or a pier too; nil when there is none.
 ---@return number? height
 function Land.Dry(land, gx, gy)
-    local code, height, _, deck = Land.Cell(land, gx, gy)
-    return code >= 256 and code < Land.WATER * 256 and height or deck
+    local code, height, _, decks = Land.Cell(land, gx, gy)
+    return code >= 256 and code < Land.WATER * 256 and height or decks and decks[#decks] or nil
+end
+
+--- The heights of all the dry ground in a cell: the streets of a city, and what is under and over them.
+---@return number[] heights
+function Land.Floors(land, gx, gy)
+    local code, height, _, decks = Land.Cell(land, gx, gy)
+    local isDry = code >= 256 and code < Land.WATER * 256
+    local heights = { isDry and (decks and decks.first or height) or nil }
+    for _, deck in ipairs(decks or {}) do
+        heights[#heights + 1] = deck
+    end
+    return heights
 end
 
 local function work(self)

@@ -105,30 +105,35 @@ local logShape
 --- or went, an objective was finished or a quest got ready. One more kill does not count.
 ---@return boolean changed
 function PlayerState.RefreshQuestLog()
-    wipe(state.active)
-    wipe(state.activeSet)
+    -- New tables, not the old ones filled again: the route is planned over several frames and may be in
+    -- the middle of reading them.
+    local active, activeSet = {}, {}
     local maxQuests = C_QuestLog.GetMaxNumQuestsCanAccept and C_QuestLog.GetMaxNumQuestsCanAccept()
     state.maxQuests = (maxQuests and maxQuests > 0) and maxQuests or state.maxQuests
-    local shape = {}
+    local shape, seenBefore = {}, logShape ~= nil and state.active or nil
     for index = 1, C_QuestLog.GetNumQuestLogEntries() do
         local info = C_QuestLog.GetInfo(index)
         if info and not info.isHeader and not info.isHidden and info.questID and info.questID > 0 then
             local questId = info.questID
-            state.active[questId] = {
+            local entry = {
                 title = info.title,
                 ready = C_QuestLog.ReadyForTurnIn(questId) == true or C_QuestLog.IsComplete(questId) == true,
                 failed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(questId) == true,
                 objectives = C_QuestLog.GetQuestObjectives(questId) or {},
                 xp = rewardXp(questId),
             }
-            state.activeSet[questId] = true
-            local entry = state.active[questId]
+            if seenBefore then -- since when it is here, for one taken while the addon was watching
+                local before = seenBefore[questId]
+                entry.takenAt = not before and GetTime() or before and before.takenAt or nil
+            end
+            active[questId], activeSet[questId] = entry, true
             shape[#shape + 1] = questId .. (entry.ready and "r" or "") .. (entry.failed and "f" or "")
             for _, objective in ipairs(entry.objectives) do
                 shape[#shape + 1] = objective.finished and "x" or "-"
             end
         end
     end
+    state.active, state.activeSet = active, activeSet
     -- Counted from visible entries: the client's own total can include hidden task quests,
     -- which do not take a slot.
     state.numQuests = ns.Util.Count(state.active)
@@ -156,6 +161,8 @@ function PlayerState.EligibilityContext()
         completed = state.completed,
         active = state.activeSet,
         hidden = ns.Settings.GetHiddenSet(),
+        unseen = ns.Unseen.quests,
+        refusedUntil = ns.Refused.Until,
         classQuests = ns.Settings.Get("classQuests"),
         allClasses = ns.Database.AllClassesMask(),
         exclusiveTo = function(questId)

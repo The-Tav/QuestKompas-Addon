@@ -31,7 +31,8 @@ local function printStatus()
     local stats = ns.Learning.Stats()
     if stats then
         Util.Print(L.STATUS_LINE_LEARNED:format(
-            ns.Route.RUN_SPEED, stats.speedSamples, ns.Route.SECONDS_PER_UNIT, stats.unitSamples))
+            ns.Route.RUN_SPEED, stats.speedSamples, ns.Route.SECONDS_PER_UNIT, stats.thingSamples,
+            ns.Effort.KILLS_PER_ITEM, stats.dropSamples))
         Util.Print(L.STATUS_LINE_FARMING:format(ns.Farming.SECONDS_PER_KILL, stats.paceSamples or 0,
             ns.Farming.MIN_KILLS))
     end
@@ -151,8 +152,13 @@ local function diary()
     ns.DiaryFrame.Toggle()
 end
 
+local function cleanup()
+    ns.CleanupFrame.Toggle()
+end
+
 local function reset()
     ns.Settings.ResetHiddenAndSkipped()
+    ns.Cleanup.Forget()
     ns.Planner.MarkAllDirty()
     ns.Planner.Tick()
     Util.Print(L.CMD_RESET)
@@ -236,6 +242,7 @@ local handlers = {
     route = toggleRoute, rute = toggleRoute,
     map = toggleMapRoute, kort = toggleMapRoute,
     stats = diary, diary = diary, dagbog = diary,
+    cleanup = cleanup, clean = cleanup, tidy = cleanup, ryd = cleanup, oprydning = cleanup,
     dungeons = dungeons, dungeon = dungeons,
     group = group, gruppe = group,
     compact = toggleCompact, kompakt = toggleCompact,

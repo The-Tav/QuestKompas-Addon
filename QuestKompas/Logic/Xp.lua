@@ -98,20 +98,32 @@ function Xp.ForKill(creatureLevel, playerLevel)
     end
 end
 
--- [levels above the player] = how much longer a fight takes than one at the player's own level.
-local FIGHT_FACTOR = { [3] = 1.35, [4] = 1.6, [5] = 2 }
+-- [creature's level minus the player's] = what a kill takes compared to one at the player's own level, from one
+-- fight to the next. Three things add up:
+--   * the fight: health and damage grow about 5 % a level, and by Classic's rule spells hit 96, 95, 94, 83, 72, 61
+--     and 50 % of the time from the same level to six above;
+--   * the rest after it, which follows the damage taken and so grows with the square of that;
+--   * dying: about four minutes each time. How often is an assumption: once in 250 kills at the same level, once in
+--     40 three levels up, once in 11 five levels up.
+local FIRST, FIGHT_FACTOR = -5, { 0.72, 0.77, 0.82, 0.87, 0.93, 1, 1.1, 1.23, 1.6, 2.15, 2.95, 4.1 }
 
---- How much longer killing a creature takes for being above the player: from three levels up spells
---- are resisted and blows miss far more often, on top of its extra health.
+--- How much longer (or shorter) a kill takes for the creature's level.
 ---@param creatureLevel number 0 when unknown
----@return number factor 1 or more
+---@return number factor 1 at the player's own level
 function Xp.FightFactor(creatureLevel, playerLevel)
-    return FIGHT_FACTOR[math.min(5, math.floor(creatureLevel - playerLevel + 0.5))] or 1
+    if creatureLevel <= 0 then
+        return 1
+    end
+    local place = math.max(1, math.min(#FIGHT_FACTOR, creatureLevel - playerLevel - FIRST + 1))
+    local below = math.floor(place)
+    local above = math.min(#FIGHT_FACTOR, below + 1)
+    return FIGHT_FACTOR[below] + (FIGHT_FACTOR[above] - FIGHT_FACTOR[below]) * (place - below)
 end
 
---- How much a quest's XP is worth given how hard it is: orange quests (3-4 levels above you)
---- take longer and risk deaths, red ones (5+) much more so. Turn-ins are not scaled: the work
---- is done.
+--- How much a quest's XP is worth given how hard it is. That orange quests (3-4 levels above you) take longer is
+--- in the time they are given (Xp.FightFactor). This is for what waiting is worth: the same quest is quicker and
+--- safer a level or two later, and what suits the player now should come first. Turn-ins are not scaled: the
+--- work is done.
 ---@return number factor 0-1
 function Xp.DifficultyFactor(questLevel, playerLevel)
     local diff = (questLevel or 0) - (playerLevel or 0)

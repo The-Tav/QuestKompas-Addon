@@ -11,6 +11,10 @@
 --
 -- When nothing has come of it for a long while, the place is empty or the player is looking in the
 -- wrong corner. Then the arrow may help again, to the nearest spot they have not been at lately.
+--
+-- The other way round with one NPC who walks around (ns.People): the player is never there just
+-- because they stand where the walk begins. Once they are near it, the arrow leads along the walk, from
+-- one stretch they have not looked at to the next, until they have found who they are looking for.
 
 local _, ns = ...
 local Area = ns.NewModule("Area")
@@ -28,11 +32,13 @@ Area.PATIENCE_SECONDS = 90  -- without anything happening, before the arrow help
 Area.SEEN_YARDS = 25        -- a spot this close has been looked at
 Area.EMPTY_SECONDS = 300    -- how long it counts as looked at; about when things come back
 Area.CHECK_SECONDS = 0.25
+Area.LOST_YARDS = 150       -- this far from a walk that somebody goes, the player is not looking for them any more
 -- A mine lies under the player's feet long before they are in it. When the walk is this much longer
 -- than the straight line, they are not there yet.
 Area.WAY_ROUND, Area.WAY_ROUND_YARDS = 1.5, 50
 
 local current -- what is known about the step looked at last, see newStep()
+local search  -- the same for one with an NPC who walks around: { key, place, spots, seen, on, lead, checkedAt }
 
 local function distance(a, b)
     return Util.Distance(a.wx, a.wy, b.wx, b.wy)
@@ -148,12 +154,77 @@ local function nextSpot(step, player, now)
     return best
 end
 
+--- Notes where the player is now.
+local function markSeen(spots, seen, player, now)
+    for _, spot in ipairs(spots) do
+        if distance(spot, player) <= Area.SEEN_YARDS then
+            seen[spot] = now
+        end
+    end
+end
+
+--- Where to look next for somebody who walks around: the nearest stretch the player has not been at,
+--- and when they have been everywhere, the one that is longest ago.
+---@return table? spot nil when all of it is in sight
+local function nextStretch(player)
+    local seen = search.seen
+    if search.lead and seen[search.lead] == search.leadSeen then
+        return search.lead -- still on the way there
+    end
+    local best, bestSeen, bestYards
+    for _, spot in ipairs(search.spots) do
+        local seenAt, yards = seen[spot] or -math.huge, distance(spot, player)
+        if yards > Area.SEEN_YARDS
+            and (not best or seenAt < bestSeen or (seenAt == bestSeen and yards < bestYards)) then
+            best, bestSeen, bestYards = spot, seenAt, yards
+        end
+    end
+    search.leadSeen = best and seen[best]
+    return best
+end
+
+--- The round of the one NPC a step is about, for whom the step's place is only where it begins.
+---@param entry table ranked entry from ns.Planner
+---@return table[]? spots nil when they stay in one place, and when any of many will do
+function Area.Round(entry)
+    local action, round = entry.action, ns.People.Round(entry.point)
+    local index = round and not entry.point.sold and ns.Together.IndexOf(action)
+    if index and (action.parts
+        or #ns.Candidates.Spots(action.questId, index, ns.Group.State()) > ns.Route.UNIQUE_SPAWNS) then
+        return nil
+    end
+    return round
+end
+
+--- Area.Look for a step with an NPC who walks around.
+local function lookFor(player, now)
+    local npcId = search.place.npcId
+    if ns.Util.NpcId("target") == npcId or ns.Util.NpcId("npc") == npcId then
+        search.seen, search.lead = {}, nil -- found; should they get away, they are not far
+        return true, nil, search.place.label
+    end
+    if now < search.checkedAt or now - search.checkedAt >= Area.CHECK_SECONDS then
+        search.checkedAt = now
+        local yards = search.on and Area.LOST_YARDS or Area.AROUND_YARDS
+        search.on = countAround(search.spots, player, yards) > 0 and (search.on or canWalkIn(search, player, now))
+        if search.on then
+            markSeen(search.spots, search.seen, player, now)
+            search.lead = nextStretch(player)
+        else
+            search.lead = nil
+        end
+    end
+    return search.on and not search.lead, search.lead, search.place.label
+end
+
 --- Whether the player is where the step is done, so that there is nowhere to point.
 ---@param entry table ranked entry from ns.Planner
 ---@param player table { continent, wx, wy }
 ---@param now number seconds
 ---@return boolean here
----@return table? lead where to look next, when nothing has happened here for a long while
+---@return table? lead where to look next: when nothing has happened here for a long while, or for somebody
+---        who walks around
+---@return string? who the name of somebody who walks around and has to be found
 function Area.Look(entry, player, now)
     local action, place = entry.action, entry.point
     if place.continent ~= player.continent then
@@ -162,10 +233,16 @@ function Area.Look(entry, player, now)
     if action.kind == "farm" then
         return distance(player, place) <= Area.FARM_YARDS
     end
-    if not ns.Together.IndexOf(action) then
+    local key = table.concat(ns.Together.Keys(action), " ")
+    if not search or search.key ~= key or distance(search.place, place) > 0 then
+        search = { key = key, place = place, spots = Area.Round(entry), seen = {}, on = false, checkedAt = -math.huge }
+    end
+    if search.spots then
+        return lookFor(player, now)
+    end
+    if place.sold or not ns.Together.IndexOf(action) then
         return false
     end
-    local key = table.concat(ns.Together.Keys(action), " ")
     local step = current
     if not step or step.key ~= key or distance(step.place, place) > 0 then
         step = newStep(key, entry, now, step and step.key == key and step or nil)
@@ -178,11 +255,7 @@ function Area.Look(entry, player, now)
 
     local wasInside = step.inside
     step.inside = isInside(step, player, action.questId, now)
-    for _, spot in ipairs(step.spots) do
-        if distance(spot, player) <= Area.SEEN_YARDS then
-            step.seen[spot] = now
-        end
-    end
+    markSeen(step.spots, step.seen, player, now)
     local fighting = InCombatLockdown()
     if not wasInside or action.detail ~= step.text or (fighting and not step.onlyKills) then
         step.since, step.text = now, action.detail
@@ -197,5 +270,5 @@ end
 
 --- Forgets the step, e.g. when the quest data changed.
 function Area.Reset()
-    current = nil
+    current, search = nil, nil
 end

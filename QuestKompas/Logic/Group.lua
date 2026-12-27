@@ -30,11 +30,12 @@ Group.LOG_SECONDS = 4         -- at least this long between two quest logs
 Group.ROUTE_REPEAT = 45       -- an unchanged route is sent again this often ...
 Group.ROUTE_LIFE = 120        -- ... and forgotten when it has not come for this long
 Group.MAX_STOPS = 14
+Group.MAX_COUNT = 9999        -- of one thing an objective asks for
 Group.MAX_PARTS = 12
 Group.MAX_QUESTS = 60
 Group.MAX_OFFERS = 600
 Group.MAX_QUEST_ID = 9999999
-Group.ELITE_FACTOR = { 0.3, 0.65 } -- what elite quests count for alone and for two; for more, all of it
+Group.ELITE_FACTOR = { 0, 0.65 } -- what elite quests count for alone and for two; for more, all of it
 
 local OK, THROTTLED, NOT_IN_GROUP, CHANNEL_THROTTLED, LOCKDOWN = 0, 3, 5, 8, 11 -- Enum.SendAddonMessageResult
 local KIND_LETTERS = { pickup = "p", objective = "o", turnin = "t" }
@@ -44,7 +45,9 @@ local registered = false
 local ownName, ownRealm
 local members = {}            -- [full name] = { name, short, unit, hasAddon, quests, offers }
 local partyUnits = 0
+local company = 0 -- the others in the party, whether they share a route or not
 local unnamed = false         -- somebody's name was not known yet
+local rosterSeen              -- the party as it was read last, so that only a change counts
 local ownOffers = {}          -- [questId] = true, from the planner's scan
 local ownOfferList = {}
 local wanted = {}             -- kinds of message to send: hello, log, offers, route
@@ -96,20 +99,49 @@ local function enabled()
 end
 
 local function clear()
-    members, partyUnits, route, merged = {}, 0, nil, nil
+    members, partyUnits, route, merged, rosterSeen = {}, 0, nil, nil, nil
     wipe(wanted)
     wipe(queue)
     wipe(parts)
     routeText, routeSent, logSent, offersSent = nil, nil, nil, nil
 end
 
+--- The party in a line: who is there and online, and who leads. The game tells of the party far more
+--- often than it changes, and every change costs a new route.
+local function describe()
+    local function leads(unit)
+        local answer = UnitIsGroupLeader(unit)
+        return not secret(answer) and answer and "*" or ""
+    end
+    local list = {}
+    for name, member in pairs(members) do
+        list[#list + 1] = name .. leads(member.unit) .. (UnitIsConnected(member.unit) and "" or "~")
+    end
+    table.sort(list)
+    return partyUnits .. " " .. tostring(ownName) .. leads("player") .. " " .. table.concat(list, " ")
+end
+
+--- How many others are in the player's party; a raid is not one.
+local function countOthers()
+    local count = 0
+    if IsInGroup and IsInGroup() and not IsInRaid() then
+        for index = 1, 4 do
+            count = count + (UnitExists("party" .. index) and 1 or 0)
+        end
+    end
+    return count
+end
+
 --- Reads the party. Called when it changes, at login and when the setting changes.
 function Group.Roster()
-    local before = members
+    local before, was = members, company
+    company = countOthers()
     if not enabled() or not IsInGroup or not IsInGroup() or IsInRaid() then
-        if next(before) then
+        if next(before) or partyUnits > 0 then
             clear()
             changed()
+        elseif company ~= was then
+            changed() -- elites are for a group, and there is another one now
         end
         return
     end
@@ -143,7 +175,11 @@ function Group.Roster()
     if route and not members[route.from] then
         route = nil
     end
-    changed()
+    local seen = describe()
+    if seen ~= rosterSeen then
+        rosterSeen = seen
+        changed()
+    end
 end
 
 --- Party members with the addon who are online.
@@ -381,7 +417,7 @@ function receive.L(member, payload)
             count = count + 1
             local quest = { ready = flags:find("r") ~= nil, shareable = flags:find("s") ~= nil, progress = {} }
             for have, need in rest:gmatch("%.(%d+)/(%d+)") do
-                have, need = tonumber(have), tonumber(need)
+                have, need = math.min(tonumber(have), Group.MAX_COUNT), math.min(tonumber(need), Group.MAX_COUNT)
                 quest.progress[#quest.progress + 1] = { have = math.min(have, need), need = need }
                 shape[#shape + 1] = have >= need and "x" or "-"
             end
@@ -585,9 +621,9 @@ function Group.Weight(questId)
     return math.max(1, count)
 end
 
---- What a quest against elites counts for with this many players.
+--- What a quest against elites counts for with this many players. They need not share a route.
 function Group.EliteFactor()
-    return Group.ELITE_FACTOR[Group.Size()] or 1
+    return Group.ELITE_FACTOR[company + 1] or 1
 end
 
 -- Who needs a step --------------------------------------------------------------------------------

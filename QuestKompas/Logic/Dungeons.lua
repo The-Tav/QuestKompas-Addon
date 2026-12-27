@@ -22,6 +22,7 @@ Dungeons.UPDATE_SECONDS = 10
 Dungeons.ERRAND_SECONDS = 180   -- detour worth making for a quest the tip needs
 Dungeons.REENTER_SECONDS = 900  -- back inside within this time: still the same run
 Dungeons.MIN_RUN_SECONDS = 900  -- shorter than this was not a run
+Dungeons.LOADING_SECONDS = 60   -- a gap up to this long is a loading screen; the rest the player was not in the game
 Dungeons.DISMISS_SECONDS = 7200
 
 -- Not for leveling in a group of five: battlegrounds, raids, the tram and the PvP halls.
@@ -154,6 +155,14 @@ local function finishRun()
     wipe(run)
 end
 
+--- The player is in the game. Whoever logs out in a dungeon is not on the run meanwhile.
+---@param epoch number seconds from time()
+function Dungeons.Tick(epoch)
+    if run and run.instanceId and not run.leftAt then
+        run.seenAt = epoch
+    end
+end
+
 --- The player entered the world: into a dungeon, or out of one.
 ---@param epoch number seconds from time()
 function Dungeons.WorldEntered(epoch)
@@ -162,8 +171,9 @@ function Dungeons.WorldEntered(epoch)
     end
     local inside, kind = IsInInstance()
     if run.instanceId and not run.leftAt then
-        run.seconds = run.seconds + math.max(0, epoch - run.enteredAt)
-        run.leftAt = epoch
+        local left = math.min(epoch, math.max(run.enteredAt, run.seenAt or run.enteredAt) + Dungeons.LOADING_SECONDS)
+        run.seconds = run.seconds + math.max(0, left - run.enteredAt)
+        run.leftAt = left
     end
     if not (inside and kind == "party") then
         return
@@ -176,7 +186,7 @@ function Dungeons.WorldEntered(epoch)
         run.instanceId, run.areaId = instanceId, ns.Zones.AreaOfInstance(instanceId)
         run.seconds, run.xp, run.pace = 0, 0, pace
     end
-    run.enteredAt, run.leftAt = epoch, nil
+    run.enteredAt, run.seenAt, run.leftAt = epoch, epoch, nil
 end
 
 --- XP earned inside. What a quest pays is taken off again: it is counted with the quests.

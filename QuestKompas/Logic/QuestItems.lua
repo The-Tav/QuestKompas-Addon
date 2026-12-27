@@ -76,6 +76,12 @@ local function scan()
     return asked, starting
 end
 
+--- Whether the list from item to quests is made. Before that nothing should be sold on its word.
+---@return boolean
+function QuestItems.IsReady()
+    return byItem ~= nil
+end
+
 --- Reads every quest again. Also after another addon has published corrections.
 function QuestItems.Scan()
     routine = coroutine.create(scan)
@@ -147,30 +153,13 @@ end
 
 -- Quests to come ------------------------------------------------------------------------------------
 
--- What is waited for does not matter here, only that the player can get the quest some day.
-local IGNORED = { preQuestSingle = false, preQuestGroup = false, parentQuest = 0, availableStartingWith = 0 }
-
 local function isAhead(questId, ctx)
     local record = ns.Database.Quest(questId)
     local givers = record and record.zoneOrSort ~= WAR_EFFORT and record.startedBy
     if not givers or not (givers[1] and givers[1][1] or givers[2] and givers[2][1] or givers[3] and givers[3][1]) then
         return false
     end
-    -- As it will be when the player is high enough for it, up to LATER_LEVELS from now.
-    local level = math.max(ctx.level, record.requiredLevel or 0,
-        (record.questLevel or 0) - ns.Eligibility.RED_LEVELS + 1)
-    if level > ctx.level + QuestItems.LATER_LEVELS then
-        return false
-    end
-    local then_ = setmetatable({ level = level }, { __index = ctx })
-    local open = setmetatable({}, { __index = function(_, key)
-        local ignored = IGNORED[key]
-        if ignored ~= nil then
-            return ignored
-        end
-        return record[key]
-    end })
-    return (ns.Eligibility.Check(open, then_)) == true
+    return ns.Eligibility.IsAhead(record, ctx, ctx.level + QuestItems.LATER_LEVELS)
 end
 
 local function findLater(itemId)

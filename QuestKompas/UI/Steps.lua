@@ -67,7 +67,10 @@ function Steps.Sentence(entry, playerMapId)
     local action = entry.action
     local words, text = SENTENCES[action.kind], action.detail or ""
     if words then
-        text = action.detail and words.with:format(action.detail) or words.without or ""
+        local who = entry.point.label or action.detail -- several may give the quest; this is the one to go to
+        text = who and words.with:format(who) or words.without or ""
+    elseif entry.point.sold and entry.point.label then
+        text = L.STEP_BUY:format(entry.point.label, (text:gsub("\n", ", ")))
     end
     if entry.point.uiMapId ~= playerMapId then
         local zone = ns.Zones.MapName(entry.point.uiMapId)
@@ -87,12 +90,15 @@ function Steps.InOneLine(action)
     return detail and Steps.ColoredTitle(action) .. ", " .. detail or Steps.ColoredTitle(action)
 end
 
---- What else there is to know before going: for which dungeon, for whom, whether to go alone, and
---- what to do with a quest that is only taken along.
+--- What else there is to know before going: what it is on the way to, for which dungeon, for whom, whether to go
+--- alone, and what to do with a quest that is only taken along.
 ---@param color fun(name: string, text: string): string Theme.Say for our windows, Theme.Bright for a tooltip
 ---@return string empty when there is nothing
-function Steps.Notes(action, color)
-    local parts = {}
+function Steps.Notes(entry, color)
+    local action, parts = entry.action, {}
+    if action.aside then
+        parts[#parts + 1] = L.NOTE_ASIDE:format(action.aside)
+    end
     if action.dungeon then
         parts[#parts + 1] = L.FOR_DUNGEON:format(action.dungeon)
     end
@@ -100,6 +106,7 @@ function Steps.Notes(action, color)
     if Steps.NeedsGroup(action) then
         parts[#parts + 1] = color("warn", L.NEEDS_GROUP)
     end
+    parts[#parts + 1] = ns.Area.Round(entry) and L.WALKS or nil
     parts[#parts + 1] = action.note
     return Util.Capitalize(table.concat(parts, ", "))
 end
@@ -115,14 +122,23 @@ function Steps.Xp(action)
     return share >= 1 and L.XP_SHARE:format(text, share) or text
 end
 
+--- "fly", "boat" or "hearth" for a leg that is not walked.
+---@param how table from ns.Travel
+function Steps.Ride(how)
+    return how.hearth and L.ROUTE_HEARTH or how.transport and (L["TRANSPORT_" .. how.transport] or how.transport)
+        or L.ROUTE_FLY
+end
+
 --- "Fly from A to B" or "Use your Hearthstone (place)" for a leg that is not walked.
 function Steps.Travel(how)
     if how.hearth then
         return L.HEARTH_HINT:format(how.name or ns.Zones.MapName(how.hearth.uiMapId))
     end
     if how.transport then
-        return L.TRANSPORT_HINT:format(L["TRANSPORT_" .. how.transport] or how.transport,
-            how.from.name, how.to.name)
+        local ride = Steps.Ride(how)
+        return how.before
+            and L.FLY_TRANSPORT_HINT:format(how.before.from.name, how.before.to.name, ride, how.from.name, how.to.name)
+            or L.TRANSPORT_HINT:format(ride, how.from.name, how.to.name)
     end
     return L.FLY_HINT:format(how.from.name, how.to.name)
 end
@@ -130,11 +146,20 @@ end
 --- The walk there when it is known, like the arrow says; else as the crow flies.
 ---@param player table? given for the next step only: whether they are in the middle of it already
 function Steps.Distance(entry, player)
-    if player and ns.Area.Look(entry, player, GetTime()) then
-        return L.HERE
+    local point, yards = entry.point, entry.distance
+    if yards == 0 and entry.flight then
+        return Steps.Ride(entry.flight) -- on another continent: there are no yards to it
     end
-    local walk = ns.WalkMaps.YardsTo(entry.point, GetTime())
-    return L.YARDS:format(Util.FormatNumber(math.max(entry.distance, walk or 0)))
+    if player then
+        local here, lead, who = ns.Area.Look(entry, player, GetTime())
+        if here then
+            return L.HERE
+        elseif lead and who then
+            point, yards = lead, Util.Distance(player.wx, player.wy, lead.wx, lead.wy)
+        end
+    end
+    local walk = ns.WalkMaps.YardsTo(point, GetTime())
+    return L.YARDS:format(Util.FormatNumber(math.max(yards, walk or 0)))
 end
 
 --- Tooltip with everything about one step.
@@ -152,7 +177,7 @@ function Steps.ShowTooltip(owner, entry, hint, playerMapId)
     end
     line(Steps.Sentence(entry, playerMapId), 1)
     line(entry.flight and Steps.Travel(entry.flight), 1)
-    line(Steps.Notes(action, Theme.Bright), 1)
+    line(Steps.Notes(entry, Theme.Bright), 1)
     line(ns.Tips.For(action), 1)
     line(Steps.IsClassQuest(action) and L.CLASS_QUEST_TT, 0.8)
     line(Steps.Xp(action), 0.8)

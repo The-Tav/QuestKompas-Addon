@@ -127,7 +127,7 @@ function Scoring.ZoneTotals(actions)
     local byMap, list = {}, {}
     for _, action in ipairs(actions) do
         local point = action.points and action.points[1]
-        if point and point.uiMapId then
+        if point and point.uiMapId and (action.xp or 0) > 0 then
             local zone = byMap[point.uiMapId]
             if not zone then
                 zone = { uiMapId = point.uiMapId, count = 0, xp = 0, value = 0 }

@@ -89,6 +89,18 @@ function FlightPoints.Read()
     return changed
 end
 
+--- Where a flight point is on the map that a flight master has open, if they fly there.
+---@return number? slot what the game's functions for that map go by
+function FlightPoints.Slot(nodeId)
+    local mapId = nodeId and GetTaxiMapID and GetTaxiMapID()
+    for _, info in ipairs(mapId and C_TaxiMap and C_TaxiMap.GetAllTaxiNodes(mapId) or {}) do
+        local slot = info.nodeID == nodeId and info.slotIndex
+        if slot and slot >= 1 and slot <= NumTaxiNodes() and TaxiNodeGetType(slot) == "REACHABLE" then
+            return slot
+        end
+    end
+end
+
 --- The flight points on a map that the player's faction can use, known or not.
 ---@param uiMapId number a continent or zone map
 ---@param factionGroup string? "Horde" / "Alliance"
@@ -162,6 +174,24 @@ function FlightPoints.Known(continentMapId, factionGroup)
     if ready then
         known[continentMapId] = found
     end
+    return found
+end
+
+--- The same for all continents, the one with this map first: where a boat goes, the player may know flight points.
+---@param uiMapId number a zone map
+---@return table[] nodes
+function FlightPoints.KnownAnywhere(uiMapId, factionGroup)
+    if known.anywhere then
+        return known.anywhere
+    end
+    local own = ns.Zones.ContinentMap(uiMapId)
+    local found = { unpack(own and FlightPoints.Known(own, factionGroup) or {}) }
+    for _, continentMapId in ipairs(ns.Zones.Continents(uiMapId)) do
+        for _, node in ipairs(continentMapId ~= own and FlightPoints.Known(continentMapId, factionGroup) or {}) do
+            found[#found + 1] = node
+        end
+    end
+    known.anywhere = own and known[own] and found or nil
     return found
 end
 

@@ -56,7 +56,8 @@ end
 ---@return table? { map, x, y, z? }
 function WalkMaps.PlaceOf(target)
     if target.uiMapId and target.x and target.y then
-        return { map = target.uiMapId, x = target.x / 100, y = target.y / 100, z = target.wz }
+        return { map = target.uiMapId, x = target.x / 100, y = target.y / 100,
+            z = target.wz or ns.Ledges.HeightOf(target) }
     end
     local uiMapId, position = C_Map.GetMapPosFromWorldPos(target.continent, CreateVector2D(target.wx, target.wy))
     if not uiMapId or not position then
@@ -96,6 +97,15 @@ local function fillIn(bends)
     return points
 end
 
+--- Where the player stands, without a word about the floor. The other addon follows which one that is, but after a
+--- flight it may not know, or be wrong. From here it starts on the one with the shortest way.
+---@param place table? given when there was no way to it: worth another try only when its own floor is known
+---@return table?
+local function startAnyway(from, place)
+    local player = from == "player" and (not place or place.z) and ns.Zones.GetPlayerPosition()
+    return player and { map = player.uiMapId, x = player.x / 100, y = player.y / 100 } or nil
+end
+
 --- Asks for the way to a place, and looks the answer over before it is handed on. `done` is called
 --- once: with the bends of the way; with nothing when there is no way; or with refused = true when the
 --- question was not taken, or should be asked again. That can be at once or some frames later.
@@ -106,7 +116,7 @@ end
 ---@return fun() cancel
 function WalkMaps.Ask(owner, from, to, done)
     local cancel
-    local function question(ledge)
+    local function question(ledge, start)
         local place, answered = WalkMaps.PlaceOf(ledge or to), false
         cancel = nil
         if not place then
@@ -114,7 +124,7 @@ function WalkMaps.Ask(owner, from, to, done)
             return
         end
         -- Another addon's code: an error there must not stop the arrow.
-        local ok, stop = pcall(WalkMaps.Api().WalkPath, owner, from, place, function(path)
+        local ok, stop, refusal = pcall(WalkMaps.Api().WalkPath, owner, start or from, place, function(path)
             answered = true
             local bends = path and type(path.waypoints) == "table" and WalkMaps.Bends(path.waypoints, to)
             if bends then
@@ -124,17 +134,27 @@ function WalkMaps.Ask(owner, from, to, done)
             elseif ledge then
                 ns.Ledges.Reject(to)
                 done(nil, nil, true)
+            elseif not start and startAnyway(from, place) then
+                question(nil, startAnyway(from, place))
             else
                 done(nil)
             end
         end)
         if ok and stop then
             cancel = cancel or not answered and stop or nil
+        elseif not answered and not start and refusal == "floor" and startAnyway(from) then
+            question(ledge, startAnyway(from))
         elseif not answered then
             done(nil, nil, true)
         end
     end
-    local stopLooking = ns.Ledges.Find(to, question)
+    local stopLooking = ns.Ledges.Find(to, function(ledge, isLater)
+        if isLater then
+            done(nil, nil, true)
+        else
+            question(ledge)
+        end
+    end)
     cancel = cancel or stopLooking
     return function()
         if cancel then
@@ -232,13 +252,18 @@ function WalkMaps.NextPoint(player, target, now)
     end
     way.index = index
     local left = distance + way.left[index]
+    if #way.points > 1 then -- measured to the very place beside the player, so that it runs down evenly
+        local wx, wy, following, off = ns.Paths.Beside(way.points, index, player)
+        local nextPoint = way.points[following]
+        left = off + Util.Distance(wx, wy, nextPoint.wx, nextPoint.wy) + way.left[following]
+    end
     way.yards, way.measuredAt = left, now
     local point = ns.Paths.Aim(way.points, index, player)
     return point and { continent = target.continent, wx = point.wx, wy = point.wy } or target, left
 end
 
---- The player runs, but gets no further along the way. Notes the place just ahead, so that the next
---- way leads round it, and asks for that way.
+--- The player runs, but gets no further along the way. Notes the place just ahead, where the arrow points,
+--- so that the next way leads round it, and asks for that way.
 ---@param player table { continent, wx, wy }
 ---@return boolean noted false when no way is being followed here, or the place was known already
 function WalkMaps.Stuck(player)
@@ -246,17 +271,14 @@ function WalkMaps.Stuck(player)
         return false
     end
     local index, distance = ns.Paths.Nearest(way.points, way.index, player)
-    if distance > ns.Paths.LOOKAHEAD then
+    if distance > ns.Paths.STRAY_YARDS then
         return false
     end
-    local ahead = way.points[index]
-    for i = index, #way.points do
-        ahead = way.points[i]
-        if Util.Distance(player.wx, player.wy, ahead.wx, ahead.wy) >= WalkMaps.STEP_YARDS then
-            break
-        end
-    end
-    if not ns.Slopes.Block(player.continent, ahead.wx, ahead.wy) then
+    local aim = ns.Paths.Aim(way.points, index, player) or way.target
+    local yards = Util.Distance(player.wx, player.wy, aim.wx, aim.wy)
+    local share = WalkMaps.STEP_YARDS / math.max(WalkMaps.STEP_YARDS, yards)
+    local wx, wy = player.wx + (aim.wx - player.wx) * share, player.wy + (aim.wy - player.wy) * share
+    if not ns.Slopes.Block(player.continent, wx, wy) then
         return false
     end
     WalkMaps.Reset()

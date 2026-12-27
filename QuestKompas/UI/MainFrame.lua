@@ -23,6 +23,7 @@ local metrics = Theme.metrics
 local MAX_ROWS = 8
 local MAX_OTHERS = 2 -- lines about other quests in the area; the route under the step has the rest
 local COMBAT_ALPHA = 0.35
+local FLASH_REACH = 5 -- how far the light behind a finished step goes beyond its words
 
 local frame
 local lastView
@@ -149,6 +150,7 @@ function MainFrame.OpenMenu(owner)
         addAutomatic(root)
         addThemes(root)
         root:CreateButton(L.MENU_DIARY, function() ns.DiaryFrame.Toggle() end)
+        root:CreateButton(L.MENU_CLEANUP, function() ns.CleanupFrame.Open() end)
         root:CreateButton(L.MENU_RESET, function() ns.Commands.Handle("reset") end)
         root:CreateButton(L.MENU_OPTIONS, function() ns.Options.Open() end)
         root:CreateButton(L.MENU_CLOSE, function() MainFrame.SetShown(false) end)
@@ -194,7 +196,6 @@ local function createStep()
     step:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     step.surface = Theme.Surface(step, "row")
     step.flash = Theme.Art(step, "ARTWORK", function() return Theme.Part("flash") end, "done")
-    step.flash:SetAllPoints()
     step.flashAnimation = Theme.FlashAnimation(step.flash, 0.75, 0.9)
 
     step.icon = Theme.Icon(step, "ARTWORK", "addon", 24)
@@ -210,6 +211,10 @@ local function createStep()
     Theme.Dress(function()
         step:SetWidth(Theme.InnerWidth())
         step.icon:SetSize(metrics.stepIcon, metrics.stepIcon)
+        local reach = math.min(FLASH_REACH, metrics.gap, metrics.insetTop) -- the room there is
+        step.flash:ClearAllPoints()
+        step.flash:SetPoint("TOPLEFT", -reach, reach)
+        step.flash:SetPoint("BOTTOMRIGHT", reach, -reach)
     end)
 
     step:SetScript("OnEnter", function(self)
@@ -543,7 +548,7 @@ local function renderStep(view)
         end
     end
     note(top.flight and Steps.Travel(top.flight))
-    note(Steps.Notes(action, Theme.Say))
+    note(Steps.Notes(top, Theme.Say))
     note(ns.Tips.For(action))
     note(companionText(view.companions))
     note(othersText(view.others))
@@ -580,10 +585,8 @@ local function legText(entry, onRoute)
     if not onRoute then
         return Steps.Distance(entry)
     end
-    local how = entry.flight
-    if how then
-        return how.hearth and L.ROUTE_HEARTH or how.transport and (L["TRANSPORT_" .. how.transport] or how.transport)
-            or L.ROUTE_FLY
+    if entry.flight then
+        return Steps.Ride(entry.flight)
     end
     local yards = math.floor((entry.leg or 0) + 0.5)
     return yards > 0 and L.YARDS:format(Util.FormatNumber(yards)) or "" -- the same place as the stop before
@@ -644,11 +647,12 @@ local function renderFooter(view)
     if view.logFull then
         local state = ns.PlayerState.state
         lines[#lines + 1] = Theme.Say("warn", L.STATUS_LOG_FULL:format(state.numQuests, state.maxQuests))
+            .. (ns.Cleanup.FindsAny() and " " .. L.STATUS_LOG_CLEANUP or "")
     end
     if view.nextZone then
         local zone = view.nextZone
-        lines[#lines + 1] = L.NEXT_ZONE:format(ns.Zones.MapName(zone.uiMapId), zone.count,
-            Util.FormatNumber(zone.xp))
+        local text = zone.planned and L.NEXT_ZONE_PLANNED or L.NEXT_ZONE
+        lines[#lines + 1] = text:format(ns.Zones.MapName(zone.uiMapId), zone.count, Util.FormatNumber(zone.xp))
         if view.nextZoneTravel then
             lines[#lines + 1] = Steps.Travel(view.nextZoneTravel)
         end
@@ -666,6 +670,7 @@ end
 local function renderNotices(view)
     frame.town:Fill(ns.Notices.Town(view.town))
     local notices = ns.Notices.Nearby(view.nearby)
+    notices[#notices + 1] = ns.Notices.Cleanup(ns.Cleanup.Offer())
     notices[#notices + 1] = ns.Notices.Dungeon(view.dungeon)
     notices[#notices + 1] = ns.Notices.Party(view.group)
     frame.notices:Fill(notices)

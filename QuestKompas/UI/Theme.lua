@@ -251,6 +251,7 @@ local ICONS = {
     pickup = minimap(1, 1),        -- the yellow exclamation mark
     objective = at("Interface\\QuestFrame\\QuestTypeIcons", 128, 64, 18, 36, 18), -- crossed swords
     farm = minimap(7, 6),          -- the skull
+    target = { game = "Interface\\Icons\\Ability_Hunter_SniperShot", coords = { 0.08, 0.92, 0.08, 0.92 } },
     flightpath = minimap(4, 2),    -- the winged boot
     boat = at("Interface\\Minimap\\POIIcons", 256, 512, 18, 90, 180), -- the anchor
     hearth = minimap(6, 2),        -- the Hearthstone
@@ -260,6 +261,7 @@ local ICONS = {
     sell = minimap(0, 2),
     food = minimap(5, 2),
     ammo = { game = TRACKING .. "Ammunition" },
+    log = { game = "Interface\\Icons\\INV_Misc_Book_08", coords = { 0.08, 0.92, 0.08, 0.92 } }, -- the quest log's book
     group = at("Interface\\QuestFrame\\QuestTypeIcons", 128, 64, 18, 18, 18),
     done = { game = "Interface\\RaidFrame\\ReadyCheck-Ready" },
     addon = { game = "Interface\\Icons\\INV_Misc_Map02", coords = { 0.08, 0.92, 0.08, 0.92 } },
@@ -633,6 +635,23 @@ function Theme.Button(parent, text, tooltip, onClick)
     return button
 end
 
+--- A box to tick, like those of the game's own lists. It only shows how things are; the click belongs to
+--- the row it stands in.
+function Theme.CheckBox(parent)
+    local box = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    box.surface = Theme.Surface(box, "checkbox")
+
+    ---@param checked boolean
+    ---@param hovered boolean?
+    function box:Set(checked, hovered)
+        self.checked = checked
+        self.surface:SetState(checked and (hovered and "checkedHover" or "checked") or hovered and "hover" or "normal")
+    end
+
+    Theme.Dress(function() box:SetSize(Theme.metrics.rowIcon, Theme.metrics.rowIcon) end)
+    return box
+end
+
 local GLYPHS = { close = "×", collapse = "–", expand = "+", dismiss = "×" }
 
 --- A small square button for the header (collapse, close) or a line to put away.
@@ -694,6 +713,57 @@ function Theme.HeaderButton(parent, kind, tooltipTitle, tooltip, onClick)
 
     Theme.Dress(dress)
     return button
+end
+
+-- Slots ------------------------------------------------------------------------------------------------
+
+--- The look of the game's own action buttons for a button: an icon in a frame, how many there are and the
+--- key it has. The button may be a protected one, which an addon cannot touch in combat. So all of this
+--- stands on a frame of its own.
+---@return table slot with SetIcon, SetCount, SetKey, SetCooldown and SetState ("normal", "hover", "pressed")
+function Theme.Slot(button)
+    local slot = CreateFrame("Frame", nil, button, "BackdropTemplate")
+    slot:SetAllPoints()
+    slot.icon = slot:CreateTexture(nil, "BACKGROUND")
+    slot.icon:SetAllPoints()
+    slot.surface = Theme.Surface(slot, "slot")
+    slot.cooldown = CreateFrame("Cooldown", nil, slot, "CooldownFrameTemplate")
+    slot.cooldown:SetAllPoints()
+    slot.signs = CreateFrame("Frame", nil, slot) -- over the shade of the cooldown
+    slot.signs:SetAllPoints()
+    slot.signs:SetFrameLevel(slot.cooldown:GetFrameLevel() + 1)
+    slot.count = Theme.Text(slot.signs, "bar", "hud", "RIGHT")
+    slot.count:SetPoint("BOTTOMRIGHT", -1, 2)
+    slot.key = Theme.Text(slot.signs, "bar", "hud", "RIGHT")
+    slot.key:SetPoint("TOPRIGHT", -1, -2)
+
+    ---@param icon string|number a name in ICONS, or a file of the game
+    function slot:SetIcon(icon)
+        Theme.SetArt(self.icon, ICONS[icon] or { game = icon, coords = { 0.08, 0.92, 0.08, 0.92 } })
+    end
+
+    ---@param count number? nothing is written for one
+    function slot:SetCount(count)
+        self.count:SetText(count and count > 1 and count or "")
+    end
+
+    ---@param key string? as the game writes it on its own buttons
+    function slot:SetKey(key)
+        self.key:SetText(key or "")
+    end
+
+    function slot:SetCooldown(start, duration)
+        if duration > 0 then
+            self.cooldown:SetCooldown(start, duration)
+        else
+            self.cooldown:Clear()
+        end
+    end
+
+    function slot:SetState(state)
+        self.surface:SetState(state)
+    end
+    return slot
 end
 
 -- Windows ---------------------------------------------------------------------------------------------

@@ -1,0 +1,4 @@
+<Bindings>
+	<Binding name="CLICK QuestKompasItemButton:LeftButton" category="BINDING_HEADER_QUESTKOMPAS"/>
+	<Binding name="CLICK QuestKompasTargetButton:LeftButton" category="BINDING_HEADER_QUESTKOMPAS"/>
+</Bindings>

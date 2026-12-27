@@ -42,7 +42,8 @@ local liveFrom, liveWay, liveIndex
 ---@param entry table ranked entry from ns.Planner
 ---@return table point, boolean via
 function Trail.NextPlace(player, entry)
-    local from = entry.flight and entry.flight.from
+    local how = ns.Travel.FirstOf(entry.flight)
+    local from = how and how.from
     if player and from and from.continent == player.continent then
         return from, true
     end
@@ -74,6 +75,11 @@ local function build(player)
         if how and how.hearth then
             add("walk", how.hearth, point)
         elseif how and how.from then
+            if how.before then
+                add("walk", from, how.before.from)
+                add("fly", how.before.from, how.before.to)
+                from = how.before.to
+            end
             add("walk", from, how.from)
             add(how.transport or "fly", how.from, how.to)
             add("walk", how.to, point)
@@ -93,8 +99,9 @@ function Trail.Update(view)
     local keys = {}
     for index, entry in ipairs(list) do
         local how = entry.flight
-        keys[index] = ("%s@%d,%d%s"):format(entry.action.key, entry.point.wx, entry.point.wy,
-            how and (how.hearth and "h" or how.from and how.from.name .. ">" .. how.to.name) or "")
+        keys[index] = ("%s@%d,%d%s%s"):format(entry.action.key, entry.point.wx, entry.point.wy,
+            how and (how.hearth and "h" or how.from and how.from.name .. ">" .. how.to.name) or "",
+            how and how.before and how.before.from.name or "")
     end
     entries = list
     local newSignature = table.concat(keys, "|")
@@ -216,10 +223,13 @@ local function refreshLive(piece, player, now)
     end
     liveFrom, liveWay, liveIndex = player, points, index
     local line = { { wx = player.wx, wy = player.wy } }
-    for i = (index or 0) + 1, points and #points or 0 do
-        line[#line + 1] = points[i] -- what is behind the player is walked already
-    end
-    if #line == 1 then
+    if points then -- first to where the arrow points; what is before that is walked already
+        local aim, following = ns.Paths.Aim(points, index, player)
+        line[2] = aim or points[#points]
+        for i = following or #points + 1, #points do
+            line[#line + 1] = points[i]
+        end
+    else
         line[2] = { wx = to.wx, wy = to.wy }
     end
     piece.points, piece.known = line, points ~= nil
